@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1040" height="268" viewBox="0 0 1040 268" role="img" aria-labelledby="title">
-  <title id="title">BloodCross — Dead center.</title>
+  <title id="title">CrossBlood — Dead center.</title>
   <defs>
     <radialGradient id="glow" cx="79%" cy="50%" r="52%" gradientTransform="translate(0 -.5) scale(1 2)">
       <stop stop-color="#41151f"/>
@@ -33,7 +33,7 @@
     <circle r="5" fill="#fcf5f4"/>
   </g>
   <g font-family="Inter, 'Segoe UI', Arial, sans-serif">
-    <text x="54" y="139" font-size="90" font-weight="800" letter-spacing="-4" fill="#f8f6f7">BloodCross</text>
+    <text x="54" y="139" font-size="90" font-weight="800" letter-spacing="-4" fill="#f8f6f7">CrossBlood</text>
     <text x="60" y="198" font-size="36" font-weight="500" letter-spacing="-.9" fill="#ff7279">Dead center.</text>
   </g>
 </svg>

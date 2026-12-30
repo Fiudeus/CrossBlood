@@ -1,8 +1,8 @@
-![BloodCross — Dead center.](.github/header.svg)
+![CrossBlood — Dead center.](.github/header.svg)
 
-**BloodCross** is a customizable crosshair overlay for Windows 10 and 11, in development with [Blood](https://github.com/anomalyco/blood).
+**CrossBlood** is a customizable crosshair overlay for Windows 10 and 11, in development with [Blood](https://github.com/anomalyco/blood).
 
-A bright dot can disappear against the sky. A heavy outline can cover a distant target. The idea behind BloodCross is to let you tune the crosshair over the game itself, then lock it in place and get back to playing.
+A bright dot can disappear against the sky. A heavy outline can cover a distant target. The idea behind CrossBlood is to let you tune the crosshair over the game itself, then lock it in place and get back to playing.
 
 > [!NOTE]
 > **Planning stage.** This repository outlines the first release. There is no executable to download yet.
@@ -20,7 +20,7 @@ The plan is to ship one portable Windows x64 executable that draws a separate tr
 
 Check the rules of the game or tournament before using an overlay.
 
-[Suggest a preset](https://github.com/Fiudeus/BloodCross/issues/new?title=Preset%20idea%20%E2%80%94%20) or describe a scene where your usual crosshair gets hard to see.
+[Suggest a preset](https://github.com/Fiudeus/CrossBlood/issues/new?title=Preset%20idea%20%E2%80%94%20) or describe a scene where your usual crosshair gets hard to see.
 
 ---
 
