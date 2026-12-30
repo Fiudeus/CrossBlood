@@ -1,0 +1,68 @@
+namespace aim
+
+// Six collections with six sizes and six variants per size. Each entry is
+// an editable style and shares the same rasterizer as personal presets.
+priv fn series(index:u64) -> Preset {
+    let names=["Bead","Flux","Volt","Halo","Luna","Axis"]
+    let inks:[i64;6]=[0x76FF96,0x68D8FF,0xFF6576,0xFFF083,0xD4A4FF,0xF5F8FF]
+    let family=index/36
+    let number=index%36+1
+    let size=(index%36/6).to_i64()
+    let variant=(index%6).to_i64()
+    let ink=inks[(index+family+index/6)%6]
+    let center=if variant%2==0 { ink } else { inks[(index+family+index/6+3)%6] }
+    let s=Style {dot:0,ink,middle:center,outline:variant%3,edge:0x10121F}
+    if family==0 {
+        s.dot=size+1
+        s.middle=ink
+        if variant>=3 { s.outline=variant-1 }
+    } else if family==1 || family==2 {
+        s.arm=3+size*2
+        s.width=1+variant%3
+        s.gap=2+variant*2
+        if family==2 {
+            s.dot=s.width
+            s.gap=s.gap+4
+        }
+    } else if family==3 || family==4 {
+        s.ring=9+size*4+variant%2
+        s.stroke=1+variant/2
+        s.outline=variant%2
+        if family==4 { s.dot=1+variant%2 }
+    } else {
+        s.ring=10+size*2
+        s.arm=3+variant
+        s.gap=s.ring+4+variant%2*2
+        s.width=1+variant%2
+        s.dot=variant%3
+        s.outline=variant%2
+    }
+    let prefix=if number<10 { "0" } else { "" }
+    Preset {id: -1-index.to_i64(),name:"${names[family]} $prefix$number",saved:s}
+}
+
+priv fn category(p:Preset, group:i32) -> bool {
+    if group==7 { return p.asset>0 }
+    if group>2 && p.asset>0 { return false }
+    let s=p.saved
+    match group {
+        0=>true,
+        1=>p.star,
+        2=>p.id>8,
+        3=>s.arm==0 && s.ring==0,
+        4=>s.arm>0 && s.ring==0,
+        5=>s.arm==0 && s.ring>0,
+        6=>s.arm>0 && s.ring>0,
+        _=>false
+    }
+}
+
+pub fn gallery(lib:Library, query:str, group:i32) -> Vec<u64> {
+    let result=Vec.new<u64>()
+    let needle=query.trim().upper()
+    for j in 0..lib.styles.len() {
+        let p=lib.styles[j]
+        if category(p,group) && (needle=="" || p.name.upper().contains(needle)) { result.push(j) }
+    }
+    result
+}

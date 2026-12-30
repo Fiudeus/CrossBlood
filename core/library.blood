@@ -1,0 +1,182 @@
+namespace aim
+
+pub struct Preset {
+    id: i64
+    name: str
+    saved: Style
+    draft: Option<Style> = .None
+    star: bool = false
+    asset: i64 = 0
+    side: i64 = 0
+    alpha: i64 = 255
+}
+
+pub struct Profile {
+    name: str
+    style_id: i64 = 1
+    display: str = "primary"
+    dx: i64 = 0
+    dy: i64 = 0
+}
+
+pub struct Library {
+    styles: Vec<Preset>
+    profiles: Vec<Profile>
+    selected: u64 = 0
+    profile: u64 = 0
+    next_id: i64 = 9
+    enabled: bool = true
+    shortcuts: bool = true
+    ru: bool = false
+    light: bool = false
+    accent: i32 = 0
+    mods: [i32;5] = [0,0,0,0,0]
+    hold: i32 = 0
+    copies: i32 = 0
+    offsets: [i64;6] = [-48,0,48,0,0,48]
+    keys: [i64; 5] = [8,9,10,6,7]
+}
+
+pub fn initial() -> Library {
+    let styles = Vec.new<Preset>()
+    for i in 0..8 {
+        styles.push(Preset {id:i.to_i64()+1,name:title(i),saved:builtin(i)})
+    }
+    // Positive ids are reserved for the original eight and personal presets.
+    // Keep family/variant ids stable even if the gallery order changes.
+    for i in 0..216 { styles.push(series(i%6*36+i/6)) }
+    let profiles = Vec.new<Profile>()
+    profiles.push(Profile {name:"Desktop"})
+    Library {styles,profiles}
+}
+
+pub fn current(lib: Library) -> Style {
+    let p = lib.styles[lib.selected]
+    p.draft ?? p.saved
+}
+
+pub fn edit(mut lib: Library, s: Style) -> bool {
+    if !valid(s) || lib.styles[lib.selected].asset!=0 { return false }
+    let idx = lib.selected
+    lib.styles[idx].draft = if lib.styles[idx].saved == s { .None } else { .Some(s) }
+    true
+}
+
+pub fn undo(mut lib: Library) { lib.styles[lib.selected].draft = .None }
+
+pub fn cycle(mut lib: Library, forward: bool) {
+    let n = lib.styles.len()
+    lib.selected = (lib.selected + (if forward { 1 } else { n - 1 })) % n
+}
+
+pub fn find_style(lib: Library, id: i64) -> Option<u64> {
+    for i in 0..lib.styles.len() { if lib.styles[i].id == id { return .Some(i) } }
+    .None
+}
+
+priv fn ok_name(name: str) -> bool {
+    if name.len()==0 || name.len()>192 || name.trim()!=name { return false }
+    let bytes: [u8] = name
+    for b in bytes { if b<32 || b==124 || b==127 { return false } }
+    let n: u64 = 0
+    for _ in name.chars() { n = n+1 }
+    n<=64
+}
+
+pub fn store(mut lib: Library, name: str, copy: bool) -> str {
+    let label = name.trim()
+    if !ok_name(label) { return "Use 1–64 characters without a vertical bar." }
+    let i = lib.selected
+    if !copy && lib.styles[i].id<=8 { return "Built-in preset. Use Save copy." }
+    for j in 0..lib.styles.len() {
+        if (copy || j!=i) && lib.styles[j].name.upper()==label.upper() { return "Name already in use." }
+    }
+    let s = current(lib)
+    if copy {
+        if lib.styles.len()>=352 || lib.next_id>=999999999 { return "Your preset library is full." }
+        lib.selected = lib.styles.len()
+        let src=lib.styles[i]
+        lib.styles.push(Preset {id:lib.next_id,name:label,saved:s,asset:src.asset,side:src.side,alpha:src.alpha})
+        lib.next_id = lib.next_id+1
+        lib.styles[i].draft = .None
+    } else {
+        lib.styles[i].saved = s
+        lib.styles[i].name = label
+        lib.styles[i].draft = .None
+    }
+    ""
+}
+
+pub fn import_image(mut lib:Library, name:str, asset:i64) -> bool {
+    if lib.styles.len()>=352 || lib.next_id>=999999999 || asset<=0 || asset>999999999 { return false }
+    let label=name.trim()
+    if !ok_name(label) { label="Image" }
+    let suffix:i64=0
+    let candidate=label.clone()
+    while true {
+        let taken=false
+        let key=candidate.upper()
+        for p in lib.styles {
+            if p.name.upper()==key { taken=true
+                break }
+        }
+        if !taken { break }
+        suffix=suffix+1
+        candidate="$label ($suffix)"
+        if !ok_name(candidate) { label="Image"
+            candidate="$label ($suffix)" }
+    }
+    lib.selected=lib.styles.len()
+    lib.styles.push(Preset {id:lib.next_id,name:candidate,saved:Style {},asset})
+    lib.next_id=lib.next_id+1
+    true
+}
+
+pub fn delete_style(mut lib: Library) {
+    if lib.styles[lib.selected].id<=8 { return }
+    let id = lib.styles[lib.selected].id
+    for p in mut lib.profiles { if p.style_id==id { p.style_id=1 } }
+    let _ = lib.styles.remove(lib.selected) ?? Preset {id:1,name:"",saved:Style {}}
+    lib.selected=0
+}
+
+pub fn change_profile(mut lib: Library, i: u64) {
+    if i>=lib.profiles.len() { return }
+    lib.profile = i
+    lib.selected = find_style(lib,lib.profiles[i].style_id) ?? 0
+}
+
+pub fn save_profile(mut lib: Library, name: str, copy: bool) -> str {
+    let label = name.trim()
+    if !ok_name(label) { return "Choose a profile name (1–64 characters)." }
+    for j in 0..lib.profiles.len() {
+        if (copy || j!=lib.profile) && lib.profiles[j].name.upper()==label.upper() { return "Profile name already in use." }
+    }
+    if copy {
+        if lib.profiles.len()>=128 { return "Your profile library is full." }
+        let p = lib.profiles[lib.profile].clone()
+        lib.profile=lib.profiles.len()
+        lib.profiles.push(p)
+    }
+    lib.profiles[lib.profile].name=label
+    lib.profiles[lib.profile].style_id=lib.styles[lib.selected].id
+    ""
+}
+
+pub fn delete_profile(mut lib: Library) {
+    if lib.profiles.len()<=1 { return }
+    let _ = lib.profiles.remove(lib.profile) ?? Profile {name:""}
+    change_profile(mut lib,0)
+}
+
+pub fn offset(mut lib: Library, x: i64, y: i64) {
+    lib.profiles[lib.profile].dx=clamp(x,-32768,32768)
+    lib.profiles[lib.profile].dy=clamp(y,-32768,32768)
+}
+
+pub fn available_key(lib: Library, action: u64, key: i64) -> bool {
+    if key < 0 || key > 11 { return false }
+    if action>=5 { return false }
+    for i in 0..5 { if i!=action && key!=0 && lib.mods[i]==lib.mods[action] && lib.keys[i]==key { return false } }
+    true
+}

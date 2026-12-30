@@ -1,0 +1,150 @@
+namespace aim
+test "preferences restore language, light mode, accent and modifier groups, reject duplicate chords" {
+    let rows="CrossBlood|2\n1|0|9|1|1\nK|8|8|10|6|7\nU|1|1|2|0|1|0|0|0\nP|Desk|1|primary|0|0\nEND\n"
+    assert parse(rows) is .Some(_)
+    let l=parse(rows) ?? initial()
+    assert serialize(l)==rows
+    assert !available_key(l,2,8)
+    assert parse(rows.replace("U|1|1|2|0|1","U|1|1|2|0|0")) is .None
+    assert parse(rows.replace("U|1|1|2","U|2|1|2")) is .None
+    assert parse(rows.replace("U|1|1|2","U|1|1|8")) is .None
+}
+test "independent copy offsets and hold button survive reload without changing the anchor" {
+    let rows="CrossBlood|2\n1|0|9|1|1\nK|8|9|10|6|7\nM|1|2|-45|0|43|-11|0|54\nP|Desk|1|primary|-7|9\nEND\n"
+    assert parse(rows) is .Some(_)
+    let l=parse(rows) ?? initial()
+    assert serialize(l)==rows && l.profiles[0].dx == -7
+    assert parse(rows.replace("M|1","M|5")) is .None
+    assert parse(rows.replace("M|1|2","M|1|4")) is .None
+    assert parse(rows.replace("|43|","|65535|")) is .None
+    assert parse(rows.replace("M|1|","M|0|0|1|1|1|1|1|1\nM|1|")) is .None
+}
+test "portable images have separate identity and never accept paths as keys" {
+    let rows="CrossBlood|2\n9|0|10|1|1\nK|8|9|10|6|7\nI|9|Знак|113|17|220\nF|9\nP|Desk|9|primary|-4|2\nEND\n"
+    assert parse(rows) is .Some(_)
+    let l=parse(rows) ?? initial()
+    assert serialize(l)==rows
+    assert gallery(l,"ЗНАК",2).len()==1
+    assert gallery(l,"ЗНАК",3).len()==0
+    assert parse(rows.replace("113","..\\x")) is .None
+    assert parse(rows.replace("113","0")) is .None
+    assert parse(rows.replace("|17|","|129|")) is .None
+    assert parse(rows.replace("|220","|0")) is .None
+    assert store(mut l,"Copy",true)==""
+    assert serialize(l).contains("I|10|Copy|113|17|220")
+    assert import_image(mut l,"Знак",114)
+    assert l.styles[l.selected].name=="Знак (1)"
+    assert !edit(mut l,Style {ring:12})
+    assert gallery(l,"",7).len()==3
+    assert !import_image(mut l,"No key",0)
+}
+test "catalogue contains hundreds of selectable templates without reusing ids or names" {
+    let l=initial()
+    assert l.styles.len()>=200
+    for i in 0..l.styles.len() {
+        let p=l.styles[i]
+        assert valid(p.saved) && size(p.saved)<=139
+        assert decode(encode(p.saved))==.Some(p.saved)
+        assert find_style(l,p.id)==.Some(i)
+        for j in 0..i {
+            assert l.styles[j].name!=p.name
+            assert l.styles[j].saved!=p.saved
+        }
+    }
+}
+test "profile placement survives preset cycle, copy, rename and disk round trip" {
+    let l = initial()
+    offset(mut l,-7,0)
+    cycle(mut l,true)
+    cycle(mut l,false)
+    assert l.profiles[0].dx == -7
+    assert edit(mut l,Style {ring:12})
+    assert store(mut l,"Mint",true) != ""
+    assert store(mut l," Моя точка ",true) == ""
+    assert l.styles[0].saved.ring==0
+    assert save_profile(mut l,"Game",true)==""
+    offset(mut l,24,-15)
+    assert store(mut l,"Tiny",false) == ""
+    change_profile(mut l,0)
+    assert l.selected==0 && l.profiles[0].dx == -7
+    change_profile(mut l,1)
+    assert l.styles[l.selected].id==9 && l.profiles[1].dy == -15
+    let t = serialize(l)
+    assert parse(t) is .Some(_)
+    let copy = parse(t) ?? initial()
+    assert serialize(copy) == t
+    delete_style(mut copy)
+    assert copy.selected==0 && copy.profiles[1].style_id==1
+    assert copy.profiles[1].dx==24
+}
+test "separate draft per preset and strict settings" {
+    let l=initial()
+    assert edit(mut l,Style {ring:14})
+    cycle(mut l,true)
+    assert current(l).ring==0
+    l.enabled=false
+    let backup=parse(serialize(l)) ?? initial()
+    cycle(mut backup,false)
+    assert !backup.enabled && current(backup).ring==14
+    undo(mut backup)
+    assert current(backup).ring==0
+    assert newer("CrossBlood|3\n")
+    assert parse("CrossBlood|1\n1|0|9|1|1\nK|8|9|10|6|7\nP|Game|9|primary|0|0\nEND\n") is .None
+    assert parse("CrossBlood|1\n1|0|9|1|1\nK|8|8|10|6|7\nP|Desk|1|primary|0|0\nEND\n") is .None
+    assert parse("CrossBlood|1\n") is .None
+}
+
+test "duplicate names, bad references and corrupt records are rejected" {
+    let l=initial()
+    assert store(mut l,"mint",true)!=""
+    assert store(mut l,"mine|other",true)!=""
+    assert store(mut l,"Mint",false)!=""
+    assert store(mut l,"Blue",true)==""
+    assert store(mut l,"Blue",true)!=""
+    assert save_profile(mut l,"Desktop",true)!=""
+    assert !available_key(l,1,8)
+    assert available_key(l,0,8) && available_key(l,2,0)
+    let t=serialize(l)
+    assert parse(t.replace("END","")) is .None
+    assert parse(t.replace("Blue","Pin")) is .None
+    assert parse(t.replace("S|9","S|1")) is .None
+    assert parse(t.replace("primary|0|0","primary|-32769|0")) is .None
+    assert parse(t.replace("CrossBlood|2","CrossBlood|3")) is .None
+    assert parse(t.replace("K|8|9","K|12|9")) is .None
+}
+test "negative monitor and exact zero round trip independently" {
+    let l=initial()
+    l.profiles[0].display="DISPLAY#external#12"
+    offset(mut l,-99999,0)
+    let copy=parse(serialize(l)) ?? initial()
+    assert copy.profiles[0].display=="DISPLAY#external#12"
+    assert copy.profiles[0].dx == -32768 && copy.profiles[0].dy==0
+    assert copy.styles[0].saved == builtin(0)
+    assert save_profile(mut copy,"Other",true)==""
+    delete_profile(mut copy)
+    assert copy.profiles.len()==1 && copy.profile==0
+}
+test "v1 upgrades without colliding with generated templates or changing favourite links" {
+    let t="CrossBlood|1\n9|0|10|1|1\nK|8|9|10|6|7\nS|9|Polar 01|CB1-1-0-1-0-0-1-0-FFFFFF-FFFFFF-000000-255\nP|Desk|9|primary|-7|0\nEND\n"
+    let l=parse(t) ?? initial()
+    assert l.styles[l.selected].id==9 && l.profiles[0].dx == -7
+    l.styles[l.selected].star=true
+    l.selected=11
+    l.styles[11].star=true
+    assert edit(mut l,Style {ring:32})
+    assert save_profile(mut l,"Zoom",true)==""
+    let back=parse(serialize(l)) ?? initial()
+    assert back.selected==11 && back.styles[11].star && current(back).ring==32
+    assert gallery(back,"",1).len()==2
+    assert gallery(back,"poLAR",0).len()==2 && gallery(back,"polar",2).len()==1
+    assert gallery(back,"",3).len()>0
+    assert gallery(back,"",4).len()>0
+    assert gallery(back,"",5).len()>0
+    assert gallery(back,"",6).len()>0
+    change_profile(mut back,0)
+    assert back.styles[back.selected].star && back.profiles[0].dx == -7
+    delete_style(mut back)
+    assert gallery(back,"",1).len()==1
+    change_profile(mut back,1)
+    assert current(back).ring==32
+}

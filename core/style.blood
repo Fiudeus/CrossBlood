@@ -1,0 +1,98 @@
+namespace aim
+
+@derive(Copy, Eq)
+pub struct Style {
+    dot: i64 = 2
+    arm: i64 = 0
+    width: i64 = 2
+    gap: i64 = 0
+    ring: i64 = 0
+    stroke: i64 = 1
+    outline: i64 = 1
+    ink: i64 = 0x4DFCD5
+    middle: i64 = 0x4DFCD5
+    edge: i64 = 0x09121D
+    opacity: i64 = 255
+}
+
+pub fn valid(s: Style) -> bool {
+    s.dot >= 0 && s.dot <= 32 && s.arm >= 0 && s.arm <= 40 &&
+    s.width >= 1 && s.width <= 12 && s.gap >= 0 && s.gap <= 48 &&
+    s.stroke >= 1 && s.stroke <= 12 && s.ring <= 96 &&
+    (s.ring == 0 || s.ring > 2 * s.stroke) && s.outline >= 0 && s.outline <= 4 &&
+    s.opacity > 0 && s.opacity <= 255 && (s.dot > 0 || s.arm > 0 || s.ring > 0) &&
+    s.ink >= 0 && s.ink <= 0xFFFFFF && s.middle >= 0 && s.middle <= 0xFFFFFF &&
+    s.edge >= 0 && s.edge <= 0xFFFFFF
+}
+
+pub fn hex(rgb: i64) -> str {
+    std.text.fmt_hex_u64_upper(rgb.to_u64(),6)
+}
+
+pub fn color(x: [u8]) -> Option<i64> {
+    if x.len() != 6 { return .None }
+    let v: i64 = 0
+    for ch in x {
+        v = v * 16
+        if ch >= 48 && ch <= 57 { v = v + ch.to_i64() - 48 }
+        else if ch >= 65 && ch <= 70 { v = v + ch.to_i64() - 55 }
+        else { return .None }
+    }
+    .Some(v)
+}
+
+// Strict, bounded signed decimal. Negative zero and leading zeroes are rejected.
+pub fn number(x: [u8], low: i64, high: i64) -> Option<i64> {
+    if x.len() == 0 || x.len() > 10 { return .None }
+    let neg = x[0] == 45
+    let i: u64 = if neg { 1 } else { 0 }
+    if i == x.len() || (x[i] == 48 && x.len() > 1) { return .None }
+    let v: i64 = 0
+    while i < x.len() {
+        let c = x[i]
+        if c < 48 || c > 57 { return .None }
+        v = v * 10 + c.to_i64() - 48
+        i = i + 1
+    }
+    if neg { v = -v }
+    if v < low || v > high { .None } else { .Some(v) }
+}
+
+pub fn encode(s: Style) -> str {
+    "CB1-${s.dot}-${s.arm}-${s.width}-${s.gap}-${s.ring}-${s.stroke}-${s.outline}-${hex(s.ink)}-${hex(s.middle)}-${hex(s.edge)}-${s.opacity}"
+}
+
+pub fn decode(code: str) -> Option<Style> {
+    if code.len() > 128 { return .None }
+    let f = code.split("-")
+    if f.len() != 12 || f[0] != "CB1" { return .None }
+    let s = Style {
+        dot: number(f[1],0,32)?, arm: number(f[2],0,40)?,
+        width: number(f[3],1,12)?, gap: number(f[4],0,48)?,
+        ring: number(f[5],0,96)?, stroke: number(f[6],1,12)?,
+        outline: number(f[7],0,4)?, ink: color(f[8])?,
+        middle: color(f[9])?, edge: color(f[10])?,
+        opacity: number(f[11],1,255)?
+    }
+    if valid(s) { .Some(s) } else { .None }
+}
+
+pub fn title(i: u64) -> str {
+    match i {
+        0 => "Mint", 1 => "Pin", 2 => "Split", 3 => "Ember",
+        4 => "Orbit", 5 => "Iris", 6 => "Polar", _ => "Plum"
+    }
+}
+
+pub fn builtin(i: u64) -> Style {
+    match i {
+        1 => Style {dot:1,width:1,outline:0,ink:0xFFFFFF,middle:0xFFFFFF,edge:0},
+        2 => Style {dot:0,arm:6,gap:6,ink:0x77FF41,middle:0x77FF41,edge:0x101820},
+        3 => Style {arm:5,gap:8,ink:0xFFA13C,middle:0xFF545E,edge:0x101010,opacity:232},
+        4 => Style {dot:0,ring:16,stroke:2,ink:0xE3E8FF,middle:0xE3E8FF,edge:0x101828,opacity:224},
+        5 => Style {dot:3,width:1,ring:17,ink:0x2FD5F6,middle:0xFFFFFF,edge:0x131619},
+        6 => Style {arm:4,gap:20,ring:14,ink:0xF9FDFF,middle:0x40E8FC,edge:0x0A0B0F,opacity:240},
+        7 => Style {dot:0,arm:5,width:1,gap:5,ink:0xD483FF,middle:0xFFFFFF,edge:0x111018,opacity:196},
+        _ => Style {}
+    }
+}

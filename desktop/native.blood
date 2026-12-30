@@ -1,0 +1,77 @@
+namespace crossblood
+
+extern service Win {
+    fn open() -> i32 = "cb_open"
+    fn close() = "cb_close"
+    fn window(slot: i32) -> u64 = "cb_window"
+    fn marker() -> u64 = "cb_marker"
+    fn grip(enable:i32, x:i32, y:i32, dpi:i32) -> i32 = "cb_grip"
+    fn drag_point(mut p:Point) -> i32 = "cb_drag_point"
+    fn mouse(follow:i32,hold:i32,mut pos:Point) -> i32 = "cb_mouse"
+    fn duplicate(index:i32,visible:i32,x:i32,y:i32) -> i32 = "cb_clone"
+    fn publish(pixels: [u8], side: i32, x: i32, y: i32) -> i32 = "cb_publish"
+    fn tray(action: i32, text: [u8]) -> i32 = "cb_tray"
+    fn item(id: i32, text: [u8]) = "cb_item"
+    fn popup() -> i32 = "cb_popup"
+    fn event(mut value: i32) -> i32 = "cb_event"
+    fn show(hwnd: u64, mode: i32) -> i32 = "ShowWindow"
+    fn position(hwnd: u64, after: i64, x: i32, y: i32, w: i32, h: i32, flags: u32) -> i32 = "SetWindowPos"
+    fn register(hwnd: u64, id: i32, mods: u32, key: u32) -> i32 = "RegisterHotKey"
+    fn unregister(hwnd: u64, id: i32) -> i32 = "UnregisterHotKey"
+    fn timer(hwnd: u64, id: u64, ms: u32, proc: u64) -> u64 = "SetTimer"
+    fn kill(hwnd: u64, id: u64) -> i32 = "KillTimer"
+
+}
+
+@repr(C) @derive(Copy, Eq)
+struct Rect { left: i32 = 0, top: i32 = 0, right: i32 = 0, bottom: i32 = 0 }
+
+@repr(C) @derive(Copy)
+struct Point { x: i32 = 0, y: i32 = 0 }
+
+extern service System {
+    fn import_file(drop:i32, mut name:[u8], mut length:i32) -> i32 = "cb_import"
+    fn screens() -> i32 = "cb_screens"
+    fn screen(i: i32, mut r: Rect, mut dpi: i32, mut primary: i32, mut name: [u8]) -> i32 = "cb_screen"
+    fn watch(h: u64, pid: u32) -> i32 = "cb_watch"
+    fn lost() -> i32 = "cb_lost"
+    fn target(h: u64) -> i32 = "cb_target"
+    fn foreground() -> u64 = "GetForegroundWindow"
+    fn owner(h: u64, mut pid: u32) -> u32 = "GetWindowThreadProcessId"
+    fn me() -> u32 = "GetCurrentProcessId"
+    fn client(h: u64, mut r: Rect) -> i32 = "GetClientRect"
+    fn map(h: u64, mut p: Point) -> i32 = "ClientToScreen"
+    fn minimized(h: u64) -> i32 = "IsIconic"
+    fn visible(h: u64) -> i32 = "IsWindowVisible"
+    fn activate(h: u64) -> i32 = "SetForegroundWindow"
+    fn prepare() -> i32 = "cb_prepare"
+    fn read(bak: i32, mut data: [u8]) -> i32 = "cb_read"
+    fn write(text: [u8], preserve: i32) -> i32 = "cb_write"
+    fn folder(mut path: [u8]) -> i32 = "cb_folder"
+    fn browse() -> i32 = "cb_browse"
+    fn prompt(text: [u8], flags: i32) -> i32 = "cb_prompt"
+}
+
+priv fn flag(b: bool) -> i32 { if b { 1 } else { 0 } }
+priv fn utf(buffer: [u8], n: i32) -> str {
+    if n<=0 || n.to_u64()>buffer.len() { return "" }
+    std.bytes.to_str(buffer[..n.to_u64()]) ?? ""
+}
+
+extern service UI {
+    fn theme(light:i32, accent:i32) = "cb_theme"
+    fn frame(key:i32, frame:i32, side:i32, alpha:i32, mut pixels:[u8], mut ms:i32) -> i32 = "cb_frame"
+    fn copy(text:[u8]) -> i32 = "cb_copy"
+    fn select(id:i32) = "cb_select"
+    fn editor() -> i32 = "cb_editor"
+    fn add(id:i32, kind:i32, page:i32, x:i32, y:i32, width:i32, height:i32, title:[u8]) -> i32 = "cb_add"
+    fn page(i:i32) = "cb_page"
+    fn hide(id:i32,hidden:i32) = "cb_hide"
+    fn fit() = "cb_fit"
+    fn text(id:i32, value:[u8]) = "cb_text"
+    fn get(id:i32, mut value:[u8]) -> i32 = "cb_get"
+    fn state(id:i32, active:i32, color:i32) = "cb_state"
+    fn picture(id:i32, pixels:[u8], side:i32, scene:i32, zoom:i32) = "cb_picture"
+    fn option(id:i32, command:i32, label:[u8]) = "cb_option"
+    fn slider(id:i32, low:i32, high:i32, value:i32) = "cb_slider"
+}

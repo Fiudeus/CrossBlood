@@ -1,0 +1,15 @@
+Package {
+    name: "crossblood"
+    version: "0.1.0"
+    entry: "crossblood.main"
+    deps: [Dep { name: "aim", caps: [] }]
+    caps: []
+    ffi: Ffi {
+        symbols: ["cb_*", "ShowWindow", "SetWindowPos", "RegisterHotKey", "UnregisterHotKey", "KillTimer", "SetTimer", "GetForegroundWindow", "IsIconic", "IsWindowVisible", "GetWindowThreadProcessId", "GetCurrentProcessId", "GetClientRect", "ClientToScreen", "SetForegroundWindow"]
+        windows: Link {
+            c_sources: ["host.c", "media.cpp"]
+            libs: ["user32", "gdi32", "shell32", "comctl32", "dwmapi", "shcore", "uxtheme", "comdlg32", "ole32", "shlwapi", "gdiplus", "d3d11", "d2d1", "uuid"]
+            ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"]
+        }
+    }
+}

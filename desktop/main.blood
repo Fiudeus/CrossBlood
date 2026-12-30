@@ -1,0 +1,267 @@
+namespace crossblood
+
+priv fn show_editor() needs { Win, System } {
+    let h=Win.window(2)
+    let _=Win.show(h,if System.minimized(h)!=0 {9} else {5})
+    let _=System.activate(h)
+}
+
+priv fn finish(mut a:Session,forced:bool) needs { Win, System } {
+    if !persist(mut a) && !forced {
+        let reply=System.prompt(tr(a.lib.ru,"Could not save settings. Exit without saving?\nChoose No to return and retry.","Не удалось сохранить настройки. Выйти без сохранения?\nНажмите «Нет», чтобы повторить."),260)
+        if reply!=6 { show_editor()
+            return }
+    }
+    a.quitting=true
+    unregister_all(mut a)
+    detach(mut a)
+    let _=Win.kill(Win.window(0),2)
+}
+
+priv fn reset_surface(mut a:Session) needs { Win } {
+    let _=Win.marker()
+    a.published=false
+    a.showing=false
+}
+
+priv fn handle(mut a:Session,event:i32,value:i32) needs { Win, System, UI } {
+    let id=event
+    if event==3 {
+        id=0
+        for j in 0..5 {
+            if a.handles[j]!=0 && a.handles[j]==value { id=20+j.to_i32() }
+        }
+    }
+    if id==7 { id=popup(a) }
+    if id==0 || id==35 || id==88 || id==99 { return }
+    if id>=13 && id!=14 { a.notice="" }
+    let h=Win.window(2)
+    if id==174 { load_image(mut a,value)
+        return }
+    if id>=233 && id<=236 {
+        if id==233 {
+            switch_tab(mut a,if a.tab==8 { 0 } else { 8 })
+        } else {
+            if id==234 {
+                a.lib.ru=value==1
+                language(a.lib.ru)
+                rescan(mut a)
+                sync_lists(a)
+                sync_keys(a)
+                sync_style(a)
+            }
+            if id==235 { a.lib.light=value==1 }
+            if id==236 && value>=0 && value<4 { a.lib.accent=value }
+            UI.theme(flag(a.lib.light),a.lib.accent)
+            dirty(mut a)
+        }
+        sync_preferences(a)
+        return
+    }
+    if id>=145 && id<=149 && value>=0 && value<4 {
+        let index=(id-145).to_u64()
+        let old=a.lib.mods[index]
+        a.lib.mods[index]=value
+        let key=a.lib.keys[index]
+        if !change_key(mut a,index,key,old!=value) { a.lib.mods[index]=old }
+        else { dirty(mut a) }
+        sync_keys(a)
+        return
+    }
+    if id>=210 && id<=219 {
+        if id==210 { switch_tab(mut a,7) }
+        if id==211 {
+            if a.bound { a.notice=tr(a.lib.ru,"Choose Use display before following the cursor.","Сначала нажмите «К экрану» на вкладке «Позиция».") }
+            else { a.pointer= !a.pointer }
+        }
+        if id==212 && value>=0 && value<=4 { a.lib.hold=value }
+        if id==213 && value>=0 && value<=3 { a.lib.copies=value }
+        if id>=214 {
+            if aim.number(get(id),-32768,32768) is .Some(v) { a.lib.offsets[(id-214).to_u64()]=v }
+            else { a.notice=tr(a.lib.ru,"Use whole pixels between −32768 and 32768.","Введите целое число от −32768 до 32768.") }
+        }
+        if id>=212 { dirty(mut a) }
+        sync_modes(a)
+        return
+    }
+    if id>=200 && id<=204 { adjust_image(mut a,id,value)
+        return }
+    if id==114 {
+        if a.tab==5 { switch_tab(mut a,0) }
+        else {
+            if a.category==0 && get(175)=="" { a.first=a.lib.selected/15*15 }
+            switch_tab(mut a,5)
+            gallery_grid(mut a)
+        }
+        return
+    }
+    if a.tab==5 && id>=175 && id<=194 {
+        if id==175 || id==176 {
+            a.first=0
+            if id==176 && value>=0 && value<8 { a.category=value }
+        } else if id==177 {
+            let idx=a.lib.selected
+            a.lib.styles[idx].star= !a.lib.styles[idx].star
+            dirty(mut a)
+        } else if id==178 || id==179 {
+            let n=a.results.len()
+            if n>0 {
+                if id==178 { a.first=if a.first==0 { (n-1)/15*15 } else { a.first-15 } }
+                else { a.first=if a.first+15<n { a.first+15 } else { 0 } }
+            }
+        } else {
+            let j=a.first+(id-180).to_u64()
+            if j<a.results.len() { catalog(mut a,39,a.results[j].to_i32()) }
+            return
+        }
+        gallery_grid(mut a)
+        return
+    }
+    if id==14 && a.tab==5 {
+        if get(175)!="" {
+            UI.text(175,"")
+            a.first=0
+            gallery_grid(mut a)
+        } else { switch_tab(mut a,0) }
+        return
+    }
+    if id==172 || (id==14 && a.unlocked) { a.unlocked=false
+        return }
+    if id==170 {
+        if a.bound || a.pointer { a.notice=tr(a.lib.ru,"Choose Use display before moving.","Сначала нажмите «К экрану».") }
+        else if !a.showing { a.notice=tr(a.lib.ru,"Show the marker before moving it.","Перед перемещением включите прицел.") }
+        else { a.unlocked= !a.unlocked }
+        return
+    }
+    if id==171 { drag_to(mut a)
+        return }
+    if id==8 || id==9 { finish(mut a,id==8)
+        return }
+    if id==2 || id==21 || id==10 {
+        if id==10 || (id==21 && System.visible(h)!=0 && System.minimized(h)==0) {
+            if persist(mut a) { let _=Win.show(h,0) }
+            else { show_editor() }
+        } else { show_editor() }
+    } else if id==4 {
+        if value==1 { let _=persist(mut a) }
+        if value==3 && a.ticking {
+            a.ticking=false
+            a.advance=true
+            a.frame=(a.frame+1)%2000000000
+        }
+    } else if id==5 || id==6 {
+        if id==6 { a.tray=false
+            a.retries=0 }
+        if id==5 && value>0 { reset_surface(mut a) }
+        rescan(mut a)
+        UI.fit()
+        sync_lists(a)
+        register_all(mut a)
+        sync_keys(a)
+    } else if id==13 { move_by(mut a,value) }
+    else if id==14 {
+        a.notice=""
+        if value==35 || value==99 { sync_lists(a) }
+        else if value==92 || value==93 { sync_position(a) }
+        else if (value>=60 && value<=72) || value==88 { sync_style(a) }
+        else {
+            aim.undo(mut a.lib)
+            dirty(mut a)
+        }
+    } else if id==20 {
+        a.lib.enabled= !a.lib.enabled
+        dirty(mut a)
+    } else if id==28 {
+        if System.browse()==0 { a.notice=tr(a.lib.ru,"Can't open the data folder.","Не удалось открыть папку данных.") }
+    } else if id==29 { reset_surface(mut a) }
+    else if id==31 && a.asset>0 { a.notice=tr(a.lib.ru,"Imported images keep their original colors.","Цвета импортированного изображения сохраняются.")
+        switch_tab(mut a,0) }
+    else if id>=30 && id<=34 { switch_tab(mut a,id-30) }
+    else if (id>=24 && id<=27) || (id>=91 && id<=97) { placement(mut a,id,value) }
+    else if id==22 || id==23 || (id>=36 && id<=47) || (id>=98 && id<=102) || id==116 {
+        catalog(mut a,id,value)
+    } else if id==48 || id==49 {
+        if id==48 { a.backdrop=(a.backdrop+1)%4 }
+        else { a.zoom=match a.zoom { 0=>8,8=>2,2=>4,_=>0 } }
+        preview(a)
+    } else if id==160 || id==161 || id==164 || id==166 {
+        let i=id-160
+        let s=aim.current(a.lib)
+        let v=if field(s,i)>0 { 0 } else { a.remembered[i.to_u64()] }
+        if i==4 && v>0 && v<=2*s.stroke { v=2*s.stroke+2 }
+        write_field(mut a,i,v)
+    }
+    else if id>=50 && id<=89 { numeric(mut a,id,value) }
+    else if id==90 {
+        a.notice=if UI.copy(aim.encode(aim.current(a.lib)))!=0 { tr(a.lib.ru,"Style code copied.","Код прицела скопирован.") } else { tr(a.lib.ru,"Clipboard is busy.","Буфер обмена занят.") }
+    } else if id>=103 && id<=108 {
+        if id==103 {
+            a.lib.shortcuts= !a.lib.shortcuts
+            register_all(mut a)
+        } else {
+            let _=change_key(mut a,(id-104).to_u64(),value.to_i64(),false)
+        }
+        dirty(mut a)
+        sync_keys(a)
+    }
+}
+
+priv fn run() -> u8 needs { Win, System, UI } {
+    let a=startup()
+    rescan(mut a)
+    if !create_editor(a.lib.ru) {
+        let _=System.prompt(tr(a.lib.ru,"Could not create the CrossBlood editor.","Не удалось открыть редактор CrossBlood."),0)
+        return 3
+    }
+    register_all(mut a)
+    UI.theme(flag(a.lib.light),a.lib.accent)
+    sync_preferences(a)
+    reconcile(mut a)
+    update_tray(mut a)
+    switch_tab(mut a,0)
+    sync_lists(a)
+    a.paint=if aim.current(a.lib).dot>0 { 1 } else { 0 }
+    sync_style(a)
+    sync_position(a)
+    sync_keys(a)
+    let _=persist(mut a)
+    refresh(a)
+    show_editor()
+    while !a.quitting {
+        let value:i32=0
+        let event=Win.event(mut value)
+        let old=a.lib.selected
+        let previous_asset=a.asset
+        let last_reason=a.reason.clone()
+        let before=aim.current(a.lib)
+        handle(mut a,event,value)
+        reconcile(mut a)
+        if a.quitting { break }
+        if event==12 && a.reason==last_reason { continue }
+        if old!=a.lib.selected {
+            let style=aim.current(a.lib)
+            a.paint=if style.dot>0 && style.arm==0 && style.ring==0 { 1 } else { 0 }
+            a.remembered=[2,6,2,6,16,1,1]
+        }
+        if old!=a.lib.selected || before!=aim.current(a.lib) || (event>=50 && event<=87) || event==89 || event==174 || (event>=200 && event<=204) {
+            if a.tab<=1 && previous_asset!=a.asset { switch_tab(mut a,a.tab) }
+            sync_style(a)
+            if a.tab==5 { gallery_grid(mut a) }
+        }
+        if event==4 && value==3 && a.delay>0 && System.visible(Win.window(2))!=0 { preview(a) }
+        update_tray(mut a)
+        refresh(a)
+    }
+    0
+}
+
+pub fn main() -> u8 {
+    provide { Win, System, UI } {
+        let started=Win.open()
+        if started<0 { return 2 }
+        if started==0 { return 0 }
+        let result=run()
+        Win.close()
+        result
+    }
+}

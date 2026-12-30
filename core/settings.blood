@@ -1,0 +1,114 @@
+namespace aim
+
+// Versioned UTF-8 records. Never serialize process/window handles or transient visibility.
+priv fn bit(v: bool) -> i64 { if v { 1 } else { 0 } }
+
+pub fn serialize(lib: Library) -> str {
+    let id = lib.styles[lib.selected].id
+    let text = "CrossBlood|2\n$id|${lib.profile}|${lib.next_id}|${bit(lib.enabled)}|${bit(lib.shortcuts)}\n"
+    text.push("K")
+    for k in lib.keys { text.push("|$k") }
+    text.push("\n")
+    if lib.ru || lib.light || lib.accent!=0 || lib.mods!=[0,0,0,0,0] {
+        text.push("U|${bit(lib.ru)}|${bit(lib.light)}|${lib.accent}")
+        for m in lib.mods { text.push("|$m") }
+        text.push("\n")
+    }
+    if lib.hold!=0 || lib.copies!=0 || lib.offsets!=[-48,0,48,0,0,48] {
+        text.push("M|${lib.hold}|${lib.copies}")
+        for o in lib.offsets { text.push("|$o") }
+        text.push("\n")
+    }
+    for s in lib.styles {
+        if s.asset>0 { text.push("I|${s.id}|${s.name}|${s.asset}|${s.side}|${s.alpha}\n") }
+        else if s.id>8 { text.push("S|${s.id}|${s.name}|${encode(s.saved)}\n") }
+    }
+    for s in lib.styles {
+        if s.star { text.push("F|${s.id}\n") }
+        if s.draft is .Some(d) { text.push("D|${s.id}|${encode(d)}\n") }
+    }
+    for p in lib.profiles {
+        text.push("P|${p.name}|${p.style_id}|${p.display}|${p.dx}|${p.dy}\n")
+    }
+    text.push("END\n")
+    text
+}
+
+pub fn newer(text: str) -> bool {
+    if !text.starts_with("CrossBlood|") { return false }
+    let header = text.splitn("\n",2)
+    header[0] != "CrossBlood|1" && header[0] != "CrossBlood|2"
+}
+
+priv fn valid_display(key:str) -> bool {
+    if key.len()==0 || key.len()>512 { return false }
+    let bytes:[u8]=key
+    for b in bytes { if b<32 || b==124 || b==127 { return false } }
+    true
+}
+
+pub fn parse(text: str) -> Option<Library> {
+    if text.len()>1048576 { return .None }
+    let lines = text.split("\n")
+    let n = lines.len()
+    if n<6 || n>970 || (lines[0]!="CrossBlood|1" && lines[0]!="CrossBlood|2") || lines[n-2]!="END" || lines[n-1]!="" { return .None }
+    let min_id:i64=if lines[0]=="CrossBlood|2" { -216 } else { 1 }
+    let meta = lines[1].split("|")
+    let keys = lines[2].split("|")
+    if meta.len()!=5 || keys.len()!=6 || keys[0]!="K" { return .None }
+    let id = number(meta[0],min_id,999999999)?
+    let lib = initial()
+    lib.profiles=Vec.new<Profile>()
+    lib.profile=number(meta[1],0,127)?.to_u64()
+    lib.next_id=number(meta[2],9,999999999)?
+    lib.enabled=number(meta[3],0,1)?==1
+    lib.shortcuts=number(meta[4],0,1)?==1
+    for i in 0..5 { lib.keys[i]=number(keys[i+1],0,11)? }
+    let prefs=false
+    let modes=false
+    for i in 3..(n-2) {
+        let r = lines[i].split("|")
+        if r.len()==9 && r[0]=="U" && !prefs && min_id<0 {
+            prefs=true
+            lib.ru=number(r[1],0,1)?==1
+            lib.light=number(r[2],0,1)?==1
+            lib.accent=number(r[3],0,3)?.to_i32()
+            for j in 0..5 { lib.mods[j]=number(r[j+4],0,3)?.to_i32() }
+        } else if r.len()==9 && r[0]=="M" && !modes && min_id<0 {
+            modes=true
+            lib.hold=number(r[1],0,4)?.to_i32()
+            lib.copies=number(r[2],0,3)?.to_i32()
+            for j in 0..6 { lib.offsets[j]=number(r[j+3],-32768,32768)? }
+        } else if (r.len()==4 && r[0]=="S") || (r.len()==6 && r[0]=="I" && min_id<0) {
+            if lib.styles.len()>=352 || !ok_name(r[2]) { return .None }
+            let sid = number(r[1],9,lib.next_id-1)?
+            if find_style(lib,sid) is .Some(_) { return .None }
+            let name=r[2].upper()
+            // A personal name created before a new series was added is still valid.
+            for other in lib.styles { if other.id>0 && other.name.upper()==name { return .None } }
+            if r[0]=="I" {
+                lib.styles.push(Preset {id:sid,name:r[2].clone(),saved:Style {},
+                    asset:number(r[3],1,999999999)?,side:number(r[4],0,128)?,alpha:number(r[5],1,255)?})
+            } else { lib.styles.push(Preset {id:sid,name:r[2].clone(),saved:decode(r[3])?}) }
+        } else if r.len()==2 && r[0]=="F" && min_id<0 {
+            let at=find_style(lib,number(r[1],min_id,999999999)?)?
+            if lib.styles[at].star { return .None }
+            lib.styles[at].star=true
+        } else if r.len()==3 && r[0]=="D" {
+            let at = find_style(lib,number(r[1],min_id,999999999)?)?
+            if lib.styles[at].asset!=0 || lib.styles[at].draft is .Some(_) { return .None }
+            lib.styles[at].draft=.Some(decode(r[2])?)
+        } else if r.len()==6 && r[0]=="P" {
+            if lib.profiles.len()>=128 || !ok_name(r[1]) || !valid_display(r[3]) { return .None }
+            let sid = number(r[2],min_id,999999999)?
+            if find_style(lib,sid) is .None { return .None }
+            for other in lib.profiles { if other.name.upper()==r[1].upper() { return .None } }
+            lib.profiles.push(Profile {name:r[1].clone(),style_id:sid,display:r[3].clone(),
+                dx:number(r[4],-32768,32768)?,dy:number(r[5],-32768,32768)?})
+        } else { return .None }
+    }
+    for i in 0..5 { if !available_key(lib,i,lib.keys[i]) { return .None } }
+    if lib.profile>=lib.profiles.len() { return .None }
+    lib.selected=find_style(lib,id)?
+    .Some(lib)
+}

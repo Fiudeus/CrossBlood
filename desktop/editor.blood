@@ -1,0 +1,428 @@
+namespace crossblood
+
+priv fn tr(ru:bool,en:str,translated:str) -> str { if ru { translated.clone() } else { en.clone() } }
+
+priv fn library_message(ru:bool,s:str) -> str {
+    if !ru { return s.clone() }
+    if s=="Use 1–64 characters without a vertical bar." { return "Имя должно содержать 1–64 знака без вертикальной черты." }
+    if s=="Built-in preset. Use Save copy." { return "Встроенный пресет. Выберите «Сохранить как»." }
+    if s=="Name already in use." { return "Это имя уже занято." }
+    if s=="Your preset library is full." { return "В библиотеке нет места." }
+    if s=="Choose a profile name (1–64 characters)." { return "Укажите имя профиля из 1–64 знаков." }
+    if s=="Profile name already in use." { return "Профиль с таким именем уже есть." }
+    if s=="Your profile library is full." { return "Достигнут предел числа профилей." }
+    s.clone()
+}
+
+// The adapter owns only controls. Layout, model binding and commands live here.
+// Kinds: label, button, primary, edit, combo, slider, preview, card, swatch,
+// heading, secondary text, title, status and tab. Page -1 is always visible.
+struct Element {
+    id:i32, kind:i32, page:i32, x:i32, y:i32, w:i32, h:i32, label:str
+}
+
+priv fn add(mut v:Vec<Element>,id:i32,kind:i32,page:i32,x:i32,y:i32,w:i32,h:i32,s:str) {
+    v.push(Element {id,kind,page,x,y,w,h,label:s.clone()})
+}
+
+priv fn palette(i:i32) -> i64 {
+    match i {
+        0=>0x4DFCD5, 1=>0x83FF44, 2=>0xFFE066, 3=>0xFF515E,
+        4=>0xBD8AFF, 5=>0x44CEFF, 6=>0xFFFFFF, _=>0x09121D
+    }
+}
+priv fn name_of(i:i32,ru:bool) -> str {
+    match i {
+        0=>tr(ru,"Dot size","Точка"), 1=>tr(ru,"Arm length","Длина луча"), 2=>tr(ru,"Arm width","Толщина"), 3=>tr(ru,"Gap","Зазор"), 4=>tr(ru,"Ring diameter","Диаметр"),
+        5=>tr(ru,"Ring stroke","Ободок"), 6=>tr(ru,"Outline","Обводка"), _=>tr(ru,"Opacity","Прозрачность")
+    }
+}
+priv fn low(i:i32) -> i64 { if i==2 || i==5 || i==7 { 1 } else { 0 } }
+priv fn high(i:i32) -> i64 {
+    match i { 0=>32, 1=>40, 2=>12, 3=>48, 4=>96, 5=>12, 6=>4, _=>255 }
+}
+priv fn field(s:aim.Style,i:i32) -> i64 {
+    match i {
+        0=>s.dot,1=>s.arm,2=>s.width,3=>s.gap,4=>s.ring,5=>s.stroke,
+        6=>s.outline,7=>s.opacity,8=>s.ink,9=>s.middle,_=>s.edge
+    }
+}
+priv fn key_action(i:i32,ru:bool) -> str {
+    match i { 0=>tr(ru,"Show / hide","Показ / скрытие"),1=>tr(ru,"Toggle panel","Панель"),2=>tr(ru,"Next preset","Следующий"),3=>tr(ru,"Previous preset","Предыдущий"),_=>tr(ru,"Follow window","Следить за окном") }
+}
+
+priv fn layout(ru:bool) -> Vec<Element> {
+    let v=Vec.new<Element>()
+    add(mut v,110,11,-1,18,10,185,38,"CrossBlood")
+    add(mut v,111,9,-1,192,15,126,30,"Dead center.")
+    add(mut v,112,12,-1,330,16,128,26,tr(ru,"Visible","Виден"))
+    add(mut v,113,6,-1,18,57,340,108,tr(ru,"Crosshair preview","Просмотр прицела"))
+    add(mut v,48,1,-1,368,57,90,32,tr(ru,"Shadow","Тень"))
+    add(mut v,49,1,-1,368,95,90,32,tr(ru,"Fit","Авто"))
+    add(mut v,118,10,-1,372,136,86,24,"")
+    for j in 0..8 {
+        let i=j.to_i32()
+        add(mut v,40+i,7,-1,18+i*56,175,48,54,aim.title(j))
+    }
+    add(mut v,23,1,-1,18,240,40,28,"‹")
+    add(mut v,39,4,-1,65,241,222,295,"")
+    add(mut v,22,1,-1,294,240,40,28,"›")
+    add(mut v,114,1,-1,345,240,113,28,tr(ru,"Gallery","Галерея"))
+    let tabs=[tr(ru,"Shape","Форма"),tr(ru,"Color","Цвет"),tr(ru,"Position","Позиция"),tr(ru,"Library","Библиотека"),tr(ru,"Keys","Клавиши")]
+    for j in 0..5 {
+        let i=j.to_i32()
+        add(mut v,30+i,13,-1,18+i*89,282,84,32,tabs[j])
+    }
+    for j in 0..8 {
+        let i=j.to_i32()
+        let y=329+30*i
+        if i==0 || i==1 || i==4 || i==6 {
+            add(mut v,160+i,14,0,18,y+1,22,22,name_of(i,ru))
+            add(mut v,120+i,0,0,46,y,100,24,if i==4 { tr(ru,"Ring size","Кольцо") } else { name_of(i,ru) })
+        } else { add(mut v,120+i,0,0,46,y,100,24,name_of(i,ru)) }
+        add(mut v,50+i,5,0,143,y,239,24,name_of(i,ru))
+        add(mut v,60+i,3,0,391,y+1,65,22,"")
+    }
+    let parts=[tr(ru,"Arms & ring","Лучи и кольцо"),tr(ru,"Dot","Точка"),tr(ru,"Outline","Обводка")]
+    for j in 0..3 {
+        let i=j.to_i32()
+        add(mut v,73+i,1,1,18+149*i,334,140,31,parts[j])
+        add(mut v,70+i,3,1,18+149*i,373,140,24,"")
+    }
+    for j in 0..8 {
+        let i=j.to_i32()
+        add(mut v,80+i,8,1,18+i*56,411,48,40,aim.hex(palette(i)))
+    }
+    add(mut v,130,9,1,18,467,430,23,tr(ru,"Style code   /   appearance only","Код прицела   /   только внешний вид"))
+    add(mut v,88,3,1,18,494,440,24,"")
+    add(mut v,90,1,1,18,529,212,31,tr(ru,"Copy code","Копировать код"))
+    add(mut v,89,1,1,238,529,220,31,tr(ru,"Preview code","Применить код"))
+    add(mut v,91,4,2,18,331,440,240,"")
+    add(mut v,131,0,2,18,375,18,25,"X")
+    add(mut v,92,3,2,39,376,73,24,"")
+    add(mut v,132,0,2,127,375,18,25,"Y")
+    add(mut v,93,3,2,148,376,73,24,"")
+    let arrows=["←","↑","→","↓"]
+    for j in 0..4 {
+        let i=j.to_i32()
+        add(mut v,94+i,1,2,236+i*38,373,34,29,arrows[j])
+    }
+    add(mut v,26,1,2,391,373,67,29,tr(ru,"Center","Центр"))
+    add(mut v,170,1,2,18,412,130,30,tr(ru,"Move with mouse","Перетащить"))
+    add(mut v,133,10,2,158,415,300,24,"")
+    add(mut v,134,9,2,18,447,440,24,tr(ru,"Follow an active window","Привязка к активному окну"))
+    add(mut v,135,0,2,18,474,440,24,"")
+    add(mut v,136,10,2,18,501,440,24,tr(ru,"The marker hides when that window loses focus.","При переключении на другое окно прицел скроется."))
+    add(mut v,25,1,2,18,531,133,30,tr(ru,"Use display","К экрану"))
+    add(mut v,27,1,2,159,531,133,30,tr(ru,"Next display","Другой экран"))
+    add(mut v,210,1,2,300,531,158,30,tr(ru,"Mouse & copies","Мышь и копии"))
+    add(mut v,211,1,7,18,326,440,30,"")
+    add(mut v,220,0,7,18,365,208,24,tr(ru,"Hide while held (ADS)","Скрывать при нажатии"))
+    add(mut v,212,4,7,235,365,223,174,"")
+    add(mut v,221,0,7,18,398,208,24,tr(ru,"Extra crosshairs","Копии прицела"))
+    add(mut v,213,4,7,235,398,223,164,"")
+    for j in 0..3 {
+        let i=j.to_i32()
+        add(mut v,222+i,0,7,18,434+32*i,137,24,tr(ru,"Copy ${i+1}","Копия ${i+1}"))
+        add(mut v,225+i,10,7,166,434+32*i,19,24,"X")
+        add(mut v,226+3+i,10,7,314,434+32*i,19,24,"Y")
+        add(mut v,214+2*i,3,7,185,434+32*i,108,23,"")
+        add(mut v,215+2*i,3,7,333,434+32*i,125,23,"")
+    }
+    add(mut v,232,10,7,18,535,440,26,tr(ru,"Offsets in pixels from the main marker. Position goes back.","Сдвиг от прицела в пикселях. Вернуться можно через «Позицию»."))
+    add(mut v,137,9,3,18,323,440,24,tr(ru,"Preset name   /   built-ins are read-only","Пресет   /   встроенные доступны только для чтения"))
+    add(mut v,35,3,3,18,353,221,24,"")
+    add(mut v,36,1,3,247,350,105,30,tr(ru,"Update","Обновить"))
+    add(mut v,37,1,3,359,350,99,30,tr(ru,"Delete","Удалить"))
+    add(mut v,138,9,3,18,398,440,24,tr(ru,"Profile   /   display, offsets and starting preset","Профиль   /   экран, сдвиг и начальный пресет"))
+    add(mut v,98,4,3,18,428,440,210,"")
+    add(mut v,99,3,3,18,466,440,24,"")
+    add(mut v,100,1,3,18,503,141,30,tr(ru,"Save new","Создать"))
+    add(mut v,101,1,3,168,503,140,30,tr(ru,"Update","Обновить"))
+    add(mut v,102,1,3,317,503,141,30,tr(ru,"Delete","Удалить"))
+    add(mut v,139,10,3,18,540,440,24,tr(ru,"Position changes are saved in the selected profile.","Сдвиг автоматически сохраняется в выбранном профиле."))
+    add(mut v,103,1,4,18,327,440,30,"")
+    for j in 0..5 {
+        let i=j.to_i32()
+        add(mut v,140+i,0,4,18,366+i*32,143,25,key_action(i,ru))
+        add(mut v,145+i,4,4,164,366+i*32,132,174,"")
+        add(mut v,104+i,4,4,302,366+i*32,70,224,"")
+        add(mut v,150+i,10,4,378,366+i*32,80,25,"")
+    }
+    add(mut v,28,1,4,18,531,150,29,tr(ru,"Open data folder","Папка данных"))
+    add(mut v,155,10,4,178,531,280,29,"")
+    add(mut v,173,10,5,18,181,51,26,tr(ru,"Search","Поиск"))
+    add(mut v,175,3,5,68,182,142,24,"")
+    add(mut v,176,4,5,218,182,132,220,"")
+    add(mut v,174,1,5,358,180,100,29,tr(ru,"Import…","Импорт…"))
+    add(mut v,197,10,5,18,210,440,23,tr(ru,"Drop a PNG, SVG or GIF here, or browse for a file.","Перетащите PNG, SVG или GIF сюда либо выберите файл."))
+    for j in 0..15 {
+        let i=j.to_i32()
+        add(mut v,180+i,7,5,18+(i%5)*89,323+(i/5)*65,83,60,"")
+    }
+    add(mut v,196,10,5,38,399,400,34,tr(ru,"No matches. Try another name or category.","Нет совпадений. Измените запрос или категорию."))
+    add(mut v,178,1,5,18,525,42,32,"‹")
+    add(mut v,195,10,5,71,525,116,32,"")
+    add(mut v,179,1,5,189,525,42,32,"›")
+    add(mut v,177,1,5,241,525,217,32,"")
+    add(mut v,205,9,6,18,329,440,24,tr(ru,"Imported image","Изображение"))
+    add(mut v,206,0,6,18,369,106,24,tr(ru,"Size in px","Размер, пикс."))
+    add(mut v,207,0,6,18,409,106,24,tr(ru,"Opacity","Прозрачность"))
+    for j in 0..2 {
+        let i=j.to_i32()
+        add(mut v,200+i,5,6,129,369+i*40,253,24,if i==0 { tr(ru,"Size","Размер") } else { tr(ru,"Opacity","Прозрачность") })
+        add(mut v,202+i,3,6,391,369+i*40,65,24,"")
+    }
+    add(mut v,204,1,6,18,458,189,31,tr(ru,"Reset size and opacity","Сбросить параметры"))
+    add(mut v,208,10,6,18,510,440,23,tr(ru,"Changes save to this preset. Save a copy for a new version.","Изменения сохраняются в пресете. Можно создать копию."))
+    add(mut v,209,10,6,18,536,440,23,tr(ru,"To move your library, keep the data folder with the EXE.","При переносе библиотеки сохраните папку data рядом с EXE."))
+    add(mut v,115,10,-1,18,572,440,25,"")
+    add(mut v,20,1,-1,18,606,102,36,tr(ru,"Hide","Скрыть"))
+    add(mut v,38,1,-1,128,606,85,36,tr(ru,"Undo","Отмена"))
+    add(mut v,116,1,-1,221,606,127,36,tr(ru,"Save copy","Сохранить как"))
+    add(mut v,10,2,-1,356,606,102,36,tr(ru,"Done","Готово"))
+    add(mut v,237,0,8,18,333,184,25,tr(ru,"Language","Язык"))
+    add(mut v,234,4,8,210,333,248,110,"")
+    add(mut v,238,0,8,18,375,184,25,tr(ru,"Theme","Тема"))
+    add(mut v,235,4,8,210,375,248,110,"")
+    add(mut v,239,0,8,18,417,184,25,tr(ru,"Accent color","Цвет интерфейса"))
+    add(mut v,236,4,8,210,417,248,166,"")
+    add(mut v,240,9,8,18,468,440,24,tr(ru,"CrossBlood   ·   0.1.0-alpha.2","CrossBlood   ·   0.1.0-alpha.2"))
+    add(mut v,241,10,8,18,498,440,24,tr(ru,"Keyboard shortcuts are on the Keys tab.","Комбинации клавиш можно изменить на вкладке «Клавиши»."))
+    add(mut v,242,10,8,18,528,440,24,tr(ru,"Use Position for cursor tracking, ADS and copies.","Курсор, ADS и копии доступны на вкладке «Позиция»."))
+    add(mut v,117,10,-1,18,648,264,25,"")
+    add(mut v,233,1,-1,290,649,99,24,tr(ru,"Settings","Настройки"))
+    add(mut v,9,1,-1,397,649,61,24,tr(ru,"Exit","Выход"))
+    v
+}
+
+priv fn create_editor(ru:bool) -> bool needs { UI } {
+    if UI.editor()==0 { return false }
+    for e in layout(ru) {
+        if UI.add(e.id,e.kind,e.page,e.x,e.y,e.w,e.h,e.label)==0 { return false }
+    }
+    for j in 0..8 {
+        let s=aim.builtin(j)
+        UI.picture(40+j.to_i32(),aim.raster(s),aim.size(s).to_i32(),0,1)
+        UI.state(80+j.to_i32(),0,palette(j.to_i32()).to_i32())
+    }
+    language(ru)
+    UI.page(0)
+    true
+}
+
+priv fn language(ru:bool) needs { UI } {
+    for e in layout(ru) {
+        if e.label!="" && e.kind!=3 && e.kind!=4 && e.kind!=5 { UI.text(e.id,e.label) }
+    }
+    for j in 0..5 {
+        let id=104+j.to_i32()
+        UI.option(id,-2,"")
+        let mod=145+j.to_i32()
+        UI.option(mod,-2,"")
+        for k in 0..4 { UI.option(mod,-1,modifiers(k.to_i32())) }
+        UI.option(id,-1,tr(ru,"Off","Выкл."))
+        for k in 1..12 { UI.option(id,-1,"F$k") }
+    }
+    let categories=[tr(ru,"All presets","Все пресеты"),tr(ru,"Favorites","Избранное"),tr(ru,"My presets","Мои пресеты"),tr(ru,"Dots","Точки"),tr(ru,"Crosses","Кресты"),tr(ru,"Rings","Кольца"),tr(ru,"Combinations","Комбинации"),tr(ru,"Images","Изображения")]
+    UI.option(176,-2,"")
+    for item in categories { UI.option(176,-1,item) }
+    UI.option(176,0,"")
+    let mouse=[tr(ru,"Off","Выкл."),tr(ru,"Right button","Правая кнопка"),tr(ru,"Middle button","Средняя кнопка"),tr(ru,"Side button 1","Боковая кнопка 1"),tr(ru,"Side button 2","Боковая кнопка 2")]
+    UI.option(212,-2,"")
+    UI.option(213,-2,"")
+    for label in mouse { UI.option(212,-1,label) }
+    for j in 0..4 { UI.option(213,-1,"$j") }
+    for id in 234..237 { UI.option(id.to_i32(),-2,"") }
+    UI.option(234,-1,"English")
+    UI.option(234,-1,"Русский")
+    UI.option(235,-1,tr(ru,"Dark","Тёмная"))
+    UI.option(235,-1,tr(ru,"Light","Светлая"))
+    let accents=[tr(ru,"Coral","Коралл"),tr(ru,"Mint","Мята"),tr(ru,"Blue","Синий"),tr(ru,"Violet","Фиолетовый")]
+    for color in accents { UI.option(236,-1,color) }
+}
+
+priv fn sync_preferences(a:Session) needs { UI } {
+    UI.option(234,flag(a.lib.ru),"")
+    UI.option(235,flag(a.lib.light),"")
+    UI.option(236,a.lib.accent,"")
+    UI.option(176,a.category,"")
+}
+
+priv fn get(id:i32) -> str needs { UI } {
+    let buf:[u8;1024]=[0;1024]
+    let n=UI.get(id,mut buf)
+    utf(buf,n)
+}
+
+priv fn shortcut(a:Session,j:u64) -> str {
+    if a.handles[j]==0 { return tr(a.lib.ru,"off","выкл.") }
+    "${modifiers(a.lib.mods[j])}+F${a.lib.keys[j]}"
+}
+
+priv fn preview(a:Session) needs { UI } {
+    UI.picture(113,a.pixels,a.side.to_i32(),a.backdrop,a.zoom)
+    UI.text(48,match a.backdrop { 0=>tr(a.lib.ru,"Shadow","Тень"),1=>tr(a.lib.ru,"Sky","Небо"),2=>tr(a.lib.ru,"Grass","Трава"),_=>tr(a.lib.ru,"Noise","Шум") })
+    UI.text(49,if a.zoom==0 { tr(a.lib.ru,"Fit","Авто") } else { "${a.zoom}×" })
+    let d=a.side
+    UI.text(118,tr(a.lib.ru,"$d × $d px","$d × $d пкс"))
+}
+
+priv fn sync_style(a:Session) needs { UI } {
+    let s=aim.current(a.lib)
+    UI.text(30,if a.asset>0 { tr(a.lib.ru,"Image","Картинка") } else { tr(a.lib.ru,"Shape","Форма") })
+    UI.hide(38,flag(a.asset>0))
+    if a.asset>0 {
+        UI.text(205,if a.delay>0 { tr(a.lib.ru,"Animated GIF","Анимация GIF") } else { tr(a.lib.ru,"Imported image","Изображение") })
+        UI.slider(200,1,128,a.side.to_i32())
+        UI.slider(201,1,255,a.alpha.to_i32())
+        UI.text(202,"${a.side}")
+        UI.text(203,"${a.alpha}")
+    }
+    for j in 0..8 {
+        let i=j.to_i32()
+        let v=field(s,i)
+        UI.state(40+i,flag(a.lib.selected==j),0)
+        if i==0 || i==1 || i==4 || i==6 { UI.state(160+i,flag(v!=0),0) }
+        UI.slider(50+i,low(i).to_i32(),high(i).to_i32(),v.to_i32())
+        UI.text(60+i,"$v")
+    }
+    for j in 0..3 {
+        let i=j.to_i32()
+        UI.text(70+i,aim.hex(field(s,8+i)))
+        UI.state(73+i,flag(a.paint==i),0)
+    }
+    UI.text(88,aim.encode(s))
+    UI.option(39,a.lib.selected.to_i32(),"")
+    preview(a)
+}
+
+priv fn sync_lists(a:Session) needs { UI } {
+    UI.option(39,-2,"")
+    for p in a.lib.styles { UI.option(39,-1,p.name) }
+    UI.option(39,a.lib.selected.to_i32(),"")
+    UI.option(98,-2,"")
+    for p in a.lib.profiles { UI.option(98,-1,p.name) }
+    UI.option(98,a.lib.profile.to_i32(),"")
+    UI.option(91,-2,"")
+    for display in a.screens { UI.option(91,-1,display.caption) }
+    if a.screens.len()>0 { UI.option(91,a.screen.to_i32(),"") }
+    UI.text(35,a.lib.styles[a.lib.selected].name)
+    UI.text(99,a.lib.profiles[a.lib.profile].name)
+    UI.text(155,a.disk.folder)
+}
+
+priv fn sync_position(a:Session) needs { UI } {
+    let p=a.lib.profiles[a.lib.profile]
+    UI.text(92,"${p.dx}")
+    UI.text(93,"${p.dy}")
+    if a.screens.len()>0 { UI.option(91,a.screen.to_i32(),"") }
+}
+
+priv fn sync_modes(a:Session) needs { UI } {
+    UI.text(211,if a.pointer { tr(a.lib.ru,"Stop following the cursor","Отключить привязку к курсору") } else { tr(a.lib.ru,"Follow the cursor","Следовать за курсором") })
+    UI.state(211,flag(a.pointer),0)
+    UI.option(212,a.lib.hold,"")
+    UI.option(213,a.lib.copies,"")
+    for j in 0..3 {
+        let i=j.to_i32()
+        let hidden=flag(i>=a.lib.copies)
+        UI.hide(222+i,hidden)
+        UI.hide(225+i,hidden)
+        UI.hide(229+i,hidden)
+        for k in 0..2 {
+            let n=2*j+k
+            UI.hide(214+n.to_i32(),hidden)
+            UI.text(214+n.to_i32(),"${a.lib.offsets[n]}")
+        }
+    }
+}
+
+priv fn sync_keys(a:Session) needs { UI } {
+    UI.text(103,if a.lib.shortcuts { tr(a.lib.ru,"Disable all shortcuts","Отключить горячие клавиши") } else { tr(a.lib.ru,"Enable shortcuts","Включить горячие клавиши") })
+    for j in 0..5 {
+        let i=j.to_i32()
+        let disabled= !a.lib.shortcuts || a.lib.keys[j]==0
+        let busy= !disabled && a.handles[j]==0
+        UI.option(104+i,a.lib.keys[j].to_i32(),"")
+        UI.option(145+i,a.lib.mods[j],"")
+        UI.text(150+i,if disabled { tr(a.lib.ru,"Off","Выкл.") } else if busy { tr(a.lib.ru,"Busy","Занято") } else { tr(a.lib.ru,"Ready","Готово") })
+        UI.state(150+i,0,if busy { 0xFF7C87 } else { 0 })
+    }
+    UI.text(117,"${shortcut(a,0)}     ·     ${shortcut(a,1)}")
+    UI.text(135,if a.handles[4]==0 { tr(a.lib.ru,"Enable Follow window on the Keys tab.","Включите привязку к окну на вкладке «Клавиши».") }
+        else { tr(a.lib.ru,"Focus the window and press ${shortcut(a,4)}.","Выберите окно и нажмите ${shortcut(a,4)}.") })
+}
+
+priv fn refresh(a:Session) needs { UI } {
+    UI.state(233,flag(a.tab==8),0)
+    UI.text(170,if a.unlocked { tr(a.lib.ru,"Lock position","Закрепить") } else { tr(a.lib.ru,"Move with mouse","Перетащить") })
+    UI.state(170,flag(a.unlocked),0)
+    UI.text(133,if a.unlocked { tr(a.lib.ru,"Drag the frame. Double-click to center.","Двойной щелчок по рамке вернёт в центр.") } else { tr(a.lib.ru,"Arrows move 1 px. Hold Shift for 10 px.","Стрелки — 1 пиксель. С Shift — 10 пикселей.") })
+    UI.text(112,a.reason)
+    UI.state(112,flag(a.showing),0)
+    UI.text(20,if a.lib.enabled { tr(a.lib.ru,"Hide","Скрыть") } else { tr(a.lib.ru,"Show","Показать") })
+    let draft=a.lib.styles[a.lib.selected].draft is .Some(_)
+    let s=aim.current(a.lib)
+    let p=a.lib.profiles[a.lib.profile]
+    let anchor=if a.pointer { tr(a.lib.ru,"Cursor","Курсор") } else if a.bound { tr(a.lib.ru,"Window","Окно") } else { tr(a.lib.ru,"Display ${a.screen+1}","Экран ${a.screen+1}") }
+    UI.state(114,flag(a.tab==5),0)
+    UI.text(114,if a.tab==5 { tr(a.lib.ru,"Close gallery","Закрыть") } else { tr(a.lib.ru,"Gallery","Галерея") })
+    let message=if a.disk.error { tr(a.lib.ru,"Not saved. Check folder permissions and try Done again.","Ошибка записи. Проверьте права на папку и повторите.") }
+        else if a.notice!="" { a.notice.clone() }
+        else if a.disk.temporary { tr(a.lib.ru,"Session only. Your settings file will not be changed.","Только на этот сеанс. Настройки на диске не изменятся.") }
+        else if a.asset>0 && a.side==0 { tr(a.lib.ru,"Image unavailable. Restore its data file or import again.","Нет файла. Восстановите его или импортируйте заново.") }
+        else if a.error { tr(a.lib.ru,"Draw failed. Retry from the tray menu.","Ошибка вывода. Повторите через меню в трее.") }
+        else if a.unlocked { tr(a.lib.ru,"Drag the red corners   ·   Esc or right-click to lock","Тяните за рамку. Esc или правая кнопка закрепит прицел.") }
+        else if !a.tray { tr(a.lib.ru,"Tray unavailable. Open this EXE again to return.","Трей недоступен. Запустите EXE ещё раз, чтобы открыть панель.") }
+        else if a.bound && a.target==0 { tr(a.lib.ru,"Target closed. Pick a new window or use display center.","Окно закрыто. Выберите другое окно или экран.") }
+        else if a.fallback && !a.bound { tr(a.lib.ru,"Preferred display missing. Temporarily using primary.","Экран недоступен. Временно выбран основной.") }
+        else if s.arm>0 && s.gap>0 && s.gap<=2*s.outline { tr(a.lib.ru,"Outline fills the gap. Increase the gap to open the center.","Обводка закрывает зазор. Увеличьте его для просвета.") }
+        else if a.tab==0 && draft { tr(a.lib.ru,"Live draft   ·   Undo restores the saved preset. Zero turns a layer off.","Черновик   ·   «Отмена» вернёт пресет. Ноль отключает слой.") }
+        else if draft { tr(a.lib.ru,"Draft   ·   $anchor   ·   X ${p.dx}    Y ${p.dy}   ·   Undo restores the preset","Черновик   ·   $anchor   ·   X ${p.dx}    Y ${p.dy}   ·   «Отмена» для сброса") }
+        else { tr(a.lib.ru,"$anchor     ·     X ${p.dx}    Y ${p.dy}     ·     ${p.name}     ·     Done sends to tray","$anchor     ·     X ${p.dx}    Y ${p.dy}     ·     ${p.name}     ·     «Готово» свернёт в трей") }
+    UI.text(115,message)
+    UI.state(115,0,if a.disk.error || a.disk.temporary || a.error || a.notice!="" {0xFF9BA5} else {0})
+}
+
+priv fn switch_tab(mut a:Session, index:i32) needs { UI } {
+    a.tab=index
+    let imported=a.lib.styles[a.lib.selected].asset>0
+    if imported && index==1 { a.tab=0 }
+    for j in 0..8 { UI.hide(40+j.to_i32(),flag(index==5)) }
+    for j in 0..5 { UI.state(30+j.to_i32(),flag(a.tab==j.to_i32() || (a.tab==7 && j==2)),0) }
+    UI.page(if imported && a.tab==0 { 6 } else { a.tab })
+}
+
+priv fn gallery_grid(mut a:Session) needs { UI } {
+    a.results=aim.gallery(a.lib,get(175),a.category)
+    let n=a.results.len()
+    if a.first>=n { a.first=if n==0 { 0 } else { (n-1)/15*15 } }
+    for j in 0..15 {
+        let id=180+j.to_i32()
+        let pos=a.first+j
+        UI.hide(id,flag(pos>=n))
+        if pos<n {
+            let idx=a.results[pos]
+            let p=a.lib.styles[idx]
+            let s=p.draft ?? p.saved
+            if p.asset==0 { UI.picture(id,aim.raster(s),aim.size(s).to_i32(),0,1) }
+            else {
+                let buf:[u8;4624]=[0;4624]
+                let ms:i32=0
+                let d=UI.frame(p.asset.to_i32(),-1,p.side.to_i32(),p.alpha.to_i32(),mut buf,mut ms)
+                UI.picture(id,buf[..(4*d*d).to_u64()],d,0,1)
+            }
+            UI.text(id,p.name)
+            UI.state(id,flag(idx==a.lib.selected),flag(p.star))
+        }
+    }
+    let end=if a.first+15<n { a.first+15 } else { n }
+    UI.hide(196,flag(n!=0))
+    UI.hide(178,flag(n<=15))
+    UI.hide(179,flag(n<=15))
+    UI.text(195,if n==0 { tr(a.lib.ru,"0 presets","Нет пресетов") } else { tr(a.lib.ru,"${a.first+1}–$end  of  $n","${a.first+1}–$end  из  $n") })
+    let star=a.lib.styles[a.lib.selected].star
+    UI.text(177,if star { tr(a.lib.ru,"★   Remove favorite","★   Убрать из избранного") } else { tr(a.lib.ru,"☆   Add to favorites","☆   В избранное") })
+    UI.state(177,flag(star),0)
+}

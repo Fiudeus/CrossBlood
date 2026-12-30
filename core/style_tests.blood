@@ -1,0 +1,35 @@
+namespace aim
+test "CB1 round trip" {
+    for i in 0..8 {
+        let s = builtin(i)
+        assert decode(encode(s)) == .Some(s)
+    }
+    assert decode("CB1-0-0-1-0-8-4-1-FF2233-FFFFFF-000000-255") is .None
+    assert decode("CB1-02-0-2-0-0-1-1-4DFCD5-4DFCD5-09121D-255") is .None
+}
+test "top down BGRA premultiplied once" {
+    let s = Style { dot:1,outline:0,middle:0xFF2000,opacity:128 }
+    let p = raster(s)
+    assert p.len() == 36
+    assert p[16] == 0 && p[17] == 16 && p[18] == 128 && p[19] == 128
+    assert p[3] == 0
+}
+
+test "invalid layers, boundaries and codes never make a valid style" {
+    assert !valid(Style {dot:0})
+    assert !valid(Style {ring:24,stroke:12})
+    assert valid(Style {ring:25,stroke:12})
+    assert !valid(Style {middle:16777216})
+    assert !valid(Style {opacity:0})
+    assert number("-", -32768,32768) is .None
+    assert number("-0", -32768,32768) is .None
+    assert number("-32768", -32768,32768) == .Some(-32768)
+    assert number("999999999999999999999", -32768,32768) is .None
+    assert decode("CB1-0-6-2-6-0-1-1-77FF41-77FF41-101820-255 ") is .None
+}
+test "the complete tile stays inside the allocated DIB" {
+    for w in 1..13 {
+        let s=Style {dot:0,width:w.to_i64(),arm:40,gap:48,outline:4}
+        assert size(s)<=139 && size(s)%2==w.to_i64()%2
+    }
+}

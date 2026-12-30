@@ -1,0 +1,70 @@
+namespace verify
+
+priv fn val(t: str) -> i64 { aim.number(t,-100000,100000) ?? 999999 }
+priv fn reference(line: str) -> bool {
+    let v = line.split(",")
+    if v[0] == "axis" && v.len() == 8 {
+        if aim.place(val(v[1]),val(v[2]),val(v[3]),val(v[4])) is .Some(a) {
+            return v[5] == "1" && a.origin == val(v[6]) && a.applied == val(v[7])
+        }
+        return v[5] == "0"
+    }
+    if v[0] == "vis" && v.len() == 10 {
+        return aim.visible(v[1]=="1",v[2]=="1",v[3]=="1",v[4]=="1",v[5]=="1",
+                           v[6]=="1",v[7]=="1",v[8]=="1") == (v[9]=="1")
+    }
+    if v[0] == "code" && v.len() == 4 {
+        if aim.decode(v[2]) is .Some(s) { return v[3]=="1" && aim.encode(s)==v[2] }
+        return v[3]=="0"
+    }
+    if v[0] == "pixels" && v.len() == 4 {
+        let s = aim.builtin(val(v[1]).to_u64())
+        if aim.size(s) != val(v[2]) { return false }
+        let bytes = aim.raster(s)
+        let actual = ""
+        for b in bytes { actual.push_hex_u64_upper(b.to_u64(),2) }
+        return actual == v[3]
+    }
+    line == "self"
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let input = std.sys.Stdio.read_all_bytes(1048576)?
+    let text = input.to_str() ?? ""
+    let count: u64 = 0
+    for line in text.split("\n") {
+        let row = line.trim_end()
+        if row.len() == 0 { continue }
+        if !reference(row) { std.sys.Stdio.eprintln("Failed row $count, $row")
+            return 2 }
+        count = count + 1
+    }
+    if count == 0 { return 1 }
+    let sums:[u64;8]=[4080,255,32640,29696,45024,51963,61860,16464]
+    let sides:[u64;8]=[6,3,22,22,20,21,32,19]
+    for i in 0..8 {
+        let s = aim.builtin(i)
+        assert aim.decode(aim.encode(s)) == .Some(s)
+        let d = aim.size(s).to_u64()
+        let p = aim.raster(s)
+        assert d == sides[i] && p.len() == 4*d*d
+        let sum:u64=0
+        for y in 0..d {
+            for x in 0..d {
+                let k = 4*(y*d+x)
+                let a = p[k+3]
+                sum = sum+a.to_u64()
+                if x==0 || x+1==d || y==0 || y+1==d { assert a==0 }
+                for c in 0..4 {
+                    assert p[k+c] <= a && p[k+c] == p[4*(y*d+d-1-x)+c]
+                    assert p[k+c] == p[4*((d-1-y)*d+x)+c]
+                }
+            }
+        }
+        assert sum==sums[i]
+    }
+    let largest = aim.Style {dot:1,arm:40,gap:48,width:12,outline:4,ring:96,stroke:12}
+    assert aim.raster(largest).len() == 139*139*4
+    std.sys.Stdio.write_out("Native raster checks passed, $count input rows OK.\n")?
+    0
+}

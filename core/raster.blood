@@ -1,0 +1,88 @@
+namespace aim
+
+priv fn max2(a: i64, b: i64) -> i64 { if a > b { a } else { b } }
+priv fn abs1(a: i64) -> i64 { if a < 0 { -a } else { a } }
+
+pub fn size(s: Style) -> i64 {
+    let arms = if s.arm == 0 { 0 } else { max2(2 * s.arm + s.gap, s.width) }
+    let key = if s.dot > 0 { s.dot } else if s.arm > 0 { s.width } else { s.ring }
+    let d = max2(max2(s.dot, s.ring), arms) + 2 * (s.outline + 1)
+    if d % 2 == key % 2 { d } else { d + 1 }
+}
+
+priv fn sample(s: Style, x: i64, y: i64) -> u8 {
+    if max2(x,y) < 4 * s.dot { return 2 }
+    let g = 4 * s.gap
+    let tip = g + 8 * s.arm
+    let w = 4 * s.width
+    if (x >= g && x < tip && y < w) || (y >= g && y < tip && x < w) { return 1 }
+    let r = 4 * s.ring
+    let inner = r - 8 * s.stroke
+    let dist = x * x + y * y
+    if dist < r * r && dist >= inner * inner { 1 } else { 0 }
+}
+
+// Sliding box dilation. The union is expanded before applying any color or alpha.
+priv fn dilate(mask: [u8], n: u64, r: u64, mut out: [u8]) {
+    for row in 0..n {
+        let base = row * n
+        let count: i64 = 0
+        for j in 0..r { count = count + mask[base+j].to_i64() }
+        for col in 0..n {
+            if col + r < n { count = count + mask[base+col+r].to_i64() }
+            if col > r { count = count - mask[base+col-r-1].to_i64() }
+            out[col*n+row] = if count > 0 { 1 } else { 0 }
+        }
+    }
+}
+
+pub fn raster(s: Style) -> Vec<u8> {
+    assert valid(s)
+    let d = size(s).to_u64()
+    let n = 4 * d
+    let mask = std.bytes.Bytes.zeroed(n*n)
+    let rim = std.bytes.Bytes.zeroed(n*n)
+    let data = mask.slice_mut(0,n*n)
+    for y in 0..n {
+        let b = abs1(2 * y.to_i64() + 1 - n.to_i64())
+        for x in 0..n {
+            data[y*n+x] = sample(s,abs1(2 * x.to_i64() + 1 - n.to_i64()),b)
+        }
+    }
+    if s.outline > 0 {
+        let reach = s.outline.to_u64() * 4
+        let tmp = std.bytes.Bytes.zeroed(n*n)
+        let h = tmp.slice_mut(0,n*n)
+        dilate(mask.view_of(), n, reach, mut h)
+        let v = rim.slice_mut(0,n*n)
+        dilate(tmp.view_of(), n, reach, mut v)
+    }
+    let ink = mask.view_of()
+    let edge = rim.view_of()
+    let out = Vec.with_capacity<u8>(4*d*d)
+    for j in 0..d {
+        for i in 0..d {
+            let b: i64 = 0
+            let g: i64 = 0
+            let r: i64 = 0
+            let a: i64 = 0
+            for y in 0..4 {
+                let base = (4*j+y)*n + 4*i
+                for x in 0..4 {
+                    let k = base+x
+                    if ink[k] == 0 && edge[k] == 0 { continue }
+                    let c = if ink[k] == 2 { s.middle } else if ink[k] == 1 { s.ink } else { s.edge }
+                    b = b + c % 256
+                    g = g + c / 256 % 256
+                    r = r + c / 65536
+                    a = a + 1
+                }
+            }
+            out.push(((b*s.opacity+2040)/4080).to_u8())
+            out.push(((g*s.opacity+2040)/4080).to_u8())
+            out.push(((r*s.opacity+2040)/4080).to_u8())
+            out.push(((a*s.opacity+8)/16).to_u8())
+        }
+    }
+    out
+}

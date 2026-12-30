@@ -1,0 +1,275 @@
+namespace crossblood
+
+priv fn modifiers(i:i32) -> str {
+    match i { 1=>"Ctrl+Alt",2=>"Alt+Shift",3=>"Ctrl+Alt+Shift",_=>"Ctrl+Shift" }
+}
+
+priv fn change_key(mut a:Session, index:u64, key:i64, changing:bool) -> bool needs { Win } {
+    if !aim.available_key(a.lib,index,key) {
+        a.notice=tr(a.lib.ru,"Shortcut in use by another CrossBlood action.","Эта комбинация уже используется в CrossBlood.")
+        return false
+    }
+    let old=a.handles[index]
+    let c=Win.window(0)
+    if !changing && a.lib.keys[index]==key && old!=0 && a.lib.shortcuts { return true }
+    let id:i32=0
+    if key!=0 && a.lib.shortcuts {
+        a.serial=(a.serial+1)%30000
+        id=100+a.serial
+        let flags:u32=match a.lib.mods[index] { 1=>16387,2=>16389,3=>16391,_=>16390 }
+        if Win.register(c,id,flags,111+key.to_u32())==0 {
+            a.notice=tr(a.lib.ru,"${modifiers(a.lib.mods[index])}+F$key is busy. Check Keys to change it.","${modifiers(a.lib.mods[index])}+F$key занято. Измените комбинацию на вкладке «Клавиши».")
+            return false
+        }
+    }
+    if old!=0 { let _=Win.unregister(c,old) }
+    a.handles[index]=id
+    a.lib.keys[index]=key
+    true
+}
+
+priv fn register_all(mut a:Session) needs { Win } {
+    for i in 0..5 {
+        let k=a.lib.keys[i]
+        let _=change_key(mut a,i,k,false)
+    }
+}
+
+priv fn unregister_all(mut a:Session) needs { Win } {
+    for i in 0..5 {
+        if a.handles[i]!=0 {
+            let _=Win.unregister(Win.window(0),a.handles[i])
+            a.handles[i]=0
+        }
+    }
+}
+
+priv fn update_tray(mut a:Session) needs { Win } {
+    let name=a.lib.styles[a.lib.selected].name
+    let tip=tr(a.lib.ru,"CrossBlood   ·   ${a.reason}\nPanel   ${shortcut(a,1)}\n$name","CrossBlood   ·   ${a.reason}\nПанель   ${shortcut(a,1)}\n$name")
+    if a.tray && a.tooltip!=tip && Win.tray(1,tip)==0 { a.tray=false }
+    if !a.tray && a.retries<5 {
+        a.tray=Win.tray(0,tip)!=0
+        if a.tray { a.retries=0 }
+        else {
+            a.retries=a.retries+1
+            let _=Win.timer(Win.window(0),2,2000,0)
+        }
+    }
+    a.tooltip=tip
+}
+
+priv fn popup(a:Session) -> i32 needs { Win } {
+    let title=a.lib.styles[a.lib.selected].name.replace("&","&&")
+    Win.item(0,"$title    ·    ${a.reason}")
+    Win.item(20,if a.lib.enabled { tr(a.lib.ru,"Hide","Скрыть") } else { tr(a.lib.ru,"Show","Показать") })
+    Win.item(2,tr(a.lib.ru,"Edit…","Настроить…"))
+    Win.item(0,"")
+    Win.item(22,tr(a.lib.ru,"Next preset","Следующий"))
+    Win.item(23,tr(a.lib.ru,"Previous preset","Предыдущий"))
+    for j in 0..8 { Win.item(40+j.to_i32(),aim.title(j)) }
+    Win.item(0,"")
+    if a.bound { Win.item(25,tr(a.lib.ru,"Stop following window","Отвязать от окна")) }
+    Win.item(27,tr(a.lib.ru,"Next display","Другой экран"))
+    Win.item(26,tr(a.lib.ru,"Center","Центр"))
+    if a.error { Win.item(29,tr(a.lib.ru,"Retry overlay","Повторить вывод")) }
+    Win.item(28,tr(a.lib.ru,"Open data folder","Папка данных"))
+    Win.item(0,"")
+    Win.item(9,tr(a.lib.ru,"Exit CrossBlood","Выйти из CrossBlood"))
+    Win.popup()
+}
+
+priv fn write_field(mut a:Session,i:i32,value:i64) needs { Win, UI } {
+    let s=aim.current(a.lib)
+    let previous=field(s,i)
+    match i {
+        0=>{s.dot=value},1=>{s.arm=value},2=>{s.width=value},3=>{s.gap=value},
+        4=>{s.ring=value},5=>{s.stroke=value},6=>{s.outline=value},7=>{s.opacity=value},
+        8=>{s.ink=value},9=>{s.middle=value},_=>{s.edge=value}
+    }
+    if !aim.valid(s) {
+        a.notice=if s.dot==0 && s.arm==0 && s.ring==0 { tr(a.lib.ru,"Keep at least one layer. Add arms or a ring first.","Оставьте хотя бы один слой. Добавьте лучи или кольцо.") }
+            else { tr(a.lib.ru,"Ring diameter must exceed twice its stroke.","Диаметр должен быть больше двойной толщины кольца.") }
+    } else if s!=aim.current(a.lib) {
+        if i<7 && previous>0 && value==0 { a.remembered[i.to_u64()]=previous }
+        let _=aim.edit(mut a.lib,s)
+        dirty(mut a)
+    }
+}
+
+priv fn numeric(mut a:Session,id:i32,value:i32) needs { Win, UI } {
+    if id>=50 && id<=57 {
+        let i=id-50
+        let v=value.to_i64()
+        if v>=low(i) && v<=high(i) { write_field(mut a,i,v) }
+    } else if id>=60 && id<=67 {
+        let i=id-60
+        if aim.number(get(id),low(i),high(i)) is .Some(v) { write_field(mut a,i,v) }
+        else { a.notice=tr(a.lib.ru,"Enter a whole number from ${low(i)} to ${high(i)}.","Введите целое число от ${low(i)} до ${high(i)}.") }
+    } else if id>=70 && id<=72 {
+        if aim.color(get(id).ascii_upper_str()) is .Some(c) { write_field(mut a,id-62,c) }
+        else { a.notice=tr(a.lib.ru,"Enter exactly six HEX digits, for example 4DFCD5.","Введите шесть символов HEX, например 4DFCD5.") }
+    } else if id>=73 && id<=75 {
+        a.paint=id-73
+    } else if id>=80 && id<=87 {
+        write_field(mut a,8+a.paint,palette(id-80))
+    } else if id==89 {
+        if aim.decode(get(88)) is .Some(s) {
+            let _=aim.edit(mut a.lib,s)
+            dirty(mut a)
+            a.notice=tr(a.lib.ru,"Previewing style. Save a copy or Undo.","Предпросмотр. Создайте копию или нажмите «Отмена».")
+        } else {
+            a.notice=tr(a.lib.ru,"Invalid CB1 code. The current style was kept.","Неверный код CB1. Пресет оставлен без изменений.")
+        }
+    }
+}
+
+priv fn move_by(mut a:Session,key:i32) needs { Win, UI } {
+    let step:i64=if key>=4 { 10 } else { 1 }
+    let dir=key%4
+    let x=a.lib.profiles[a.lib.profile].dx
+    let y=a.lib.profiles[a.lib.profile].dy
+    let nx=if dir==0 { x-step } else if dir==2 { x+step } else { x }
+    let ny=if dir==1 { y-step } else if dir==3 { y+step } else { y }
+    aim.offset(mut a.lib,nx,ny)
+    sync_position(a)
+    dirty(mut a)
+}
+
+priv fn drag_to(mut a:Session) needs { Win, UI } {
+    let c=Point {}
+    if Win.drag_point(mut c)==0 || !a.unlocked { return }
+    let d=a.side
+    for i in 0..a.screens.len() {
+        let r=a.screens[i].area
+        if c.x<r.left || c.x>=r.right || c.y<r.top || c.y>=r.bottom { continue }
+        if aim.grab_offset(r.left.to_i64(),r.right.to_i64(),d,c.x.to_i64()) is .Some(dx) &&
+            aim.grab_offset(r.top.to_i64(),r.bottom.to_i64(),d,c.y.to_i64()) is .Some(dy) {
+            if i!=a.screen || a.fallback {
+                a.screen=i
+                a.fallback=false
+                a.lib.profiles[a.lib.profile].display=a.screens[i].key.clone()
+            }
+            aim.offset(mut a.lib,dx,dy)
+            sync_position(a)
+            dirty(mut a)
+        }
+        return
+    }
+}
+
+priv fn placement(mut a:Session,id:i32,value:i32) needs { Win, System, UI } {
+    if id==25 || id==27 || id==91 { a.pointer=false }
+    if id==24 { bind_foreground(mut a) }
+    if id==25 { detach(mut a) }
+    if id==26 { aim.offset(mut a.lib,0,0) }
+    if (id==27 || id==91) && a.screens.len()>0 {
+        let i=if id==27 { (a.screen+1)%a.screens.len() } else { value.to_u64() }
+        if i<a.screens.len() {
+            detach(mut a)
+            a.lib.profiles[a.lib.profile].display=a.screens[i].key.clone()
+            choose(mut a)
+        }
+    }
+    if id==92 || id==93 {
+        let x=aim.number(get(92),-32768,32768)
+        let y=aim.number(get(93),-32768,32768)
+        if x is .Some(dx) && y is .Some(dy) { aim.offset(mut a.lib,dx,dy) }
+        else { a.notice=tr(a.lib.ru,"Use whole pixels between −32768 and 32768.","Введите целое число от −32768 до 32768.") }
+    }
+    if id>=94 && id<=97 { move_by(mut a,id-94) }
+    if id!=24 && id!=25 { dirty(mut a) }
+    sync_position(a)
+}
+
+priv fn catalog(mut a:Session,id:i32,value:i32) needs { Win, System, UI } {
+    let lib=a.lib.selected
+    if id==22 || id==23 { aim.cycle(mut a.lib,id==22) }
+    if id==39 && value.to_u64()<a.lib.styles.len() { a.lib.selected=value.to_u64() }
+    if id>=40 && id<=47 { a.lib.selected=(id-40).to_u64() }
+    if id==38 { aim.undo(mut a.lib) }
+    if id==36 || id==116 {
+        if id==116 && a.tab!=3 {
+            switch_tab(mut a,3)
+            let base=a.lib.styles[lib].name
+            UI.text(35,tr(a.lib.ru,"$base copy","$base — копия"))
+            UI.select(35)
+            a.notice=tr(a.lib.ru,"Name your copy, then press Save copy.","Введите имя и нажмите «Сохранить как».")
+            return
+        }
+        a.notice=library_message(a.lib.ru,aim.store(mut a.lib,get(35),id==116))
+        if a.notice!="" { return }
+        a.notice=tr(a.lib.ru,"Preset saved.","Пресет сохранён.")
+    }
+    if id==37 {
+        if a.lib.styles[lib].id<=8 { a.notice=tr(a.lib.ru,"Built-in presets are read-only.","Встроенные пресеты доступны только для чтения.")
+            return }
+        let name=a.lib.styles[lib].name
+        let affected=""
+        for p in a.lib.profiles {
+            if p.style_id==a.lib.styles[lib].id { affected.push("  ${p.name}") }
+        }
+        if System.prompt(tr(a.lib.ru,"Delete $name? Linked profiles will use Mint.\n$affected","Удалить $name? Связанные профили перейдут на Mint.\n$affected"),260)!=6 { return }
+        aim.delete_style(mut a.lib)
+    }
+    if id==98 && value.to_u64()<a.lib.profiles.len() {
+        a.pointer=false
+        detach(mut a)
+        aim.change_profile(mut a.lib,value.to_u64())
+    }
+    if id==100 || id==101 {
+        a.notice=library_message(a.lib.ru,aim.save_profile(mut a.lib,get(99),id==100))
+        if a.notice!="" { return }
+        a.notice=tr(a.lib.ru,"Profile saved.","Профиль сохранён.")
+    }
+    if id==102 {
+        if a.lib.profiles.len()==1 { a.notice=tr(a.lib.ru,"Keep at least one profile.","Оставьте хотя бы один профиль.")
+            return }
+        if System.prompt(tr(a.lib.ru,"Delete this profile and its calibration?","Удалить профиль и его калибровку?"),260)!=6 { return }
+        detach(mut a)
+        aim.delete_profile(mut a.lib)
+    }
+    choose(mut a)
+    if id==36 || id==37 || id==116 || (id>=98 && id<=102) { sync_lists(a) }
+    else { UI.text(35,a.lib.styles[a.lib.selected].name) }
+    sync_position(a)
+    dirty(mut a)
+}
+
+priv fn load_image(mut a:Session,drop:i32) needs { Win, System, UI } {
+    if a.disk.temporary || a.lib.styles.len()>=352 || a.lib.next_id>=999999999 {
+        a.notice=tr(a.lib.ru,"Import needs a writable folder and a free preset slot.","Нужны доступная для записи папка и место для пресета.")
+        return
+    }
+    let buf:[u8;1024]=[0;1024]
+    let n:i32=0
+    let key=System.import_file(drop,mut buf,mut n)
+    if key==0 { return }
+    if key<0 || !aim.import_image(mut a.lib,utf(buf,n),key.to_i64()) {
+        a.notice=if key== -2 { tr(a.lib.ru,"Could not save image. Check the data folder.","Не удалось сохранить изображение. Проверьте папку data.") }
+            else { tr(a.lib.ru,"Invalid or oversized image. Choose a PNG, GIF or simple SVG.","Проверьте размер и формат. Нужен PNG, GIF или простой SVG.") }
+        return
+    }
+    sync_lists(a)
+    switch_tab(mut a,0)
+    dirty(mut a)
+    a.notice=tr(a.lib.ru,"Imported to My presets. Your original file can be moved.","Сохранено в «Мои пресеты». Исходный файл больше не нужен.")
+}
+
+priv fn adjust_image(mut a:Session,id:i32,value:i32) needs { Win, UI } {
+    let i=a.lib.selected
+    if a.lib.styles[i].asset==0 { return }
+    let width=id==200 || id==202
+    let limit:i64=if width {128} else {255}
+    if id==204 {
+        a.lib.styles[i].side=0
+        a.lib.styles[i].alpha=255
+    } else {
+        let v:Option<i64> = if id>=202 { aim.number(get(id),1,limit) } else { .Some(value.to_i64()) }
+        if v is .Some(k) && k>0 && k<=limit {
+            if width { a.lib.styles[i].side=k } else { a.lib.styles[i].alpha=k }
+        } else { a.notice=tr(a.lib.ru,"Enter a whole number from 1 to $limit.","Введите целое число от 1 до $limit.")
+            return }
+    }
+    dirty(mut a)
+}

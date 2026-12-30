@@ -1,0 +1,355 @@
+namespace crossblood
+
+struct Storage {
+    folder: str = ""
+    temporary: bool = false
+    preserve: bool = false
+    dirty: bool = false
+    error: bool = false
+}
+
+struct Screen {
+    key: str
+    dpi: i32
+    caption: str
+    area: Rect
+    primary: bool
+}
+
+struct Session {
+    lib: aim.Library
+    disk: Storage
+    screens: Vec<Screen>
+    screen: u64 = 0
+    fallback: bool = false
+    bound: bool = false
+    unlocked: bool = false
+    pointer: bool = false
+    target: u64 = 0
+    pid: u32 = 0
+    thread: u32 = 0
+    rendered: Option<aim.Style> = .None
+    side: i64 = 0
+    asset: i64 = 0
+    requested: i64 = 0
+    alpha: i64 = 255
+    frame: i32 = 0
+    delay: i32 = 0
+    ticking: bool = false
+    advance: bool = false
+    pixels: Vec<u8>
+    published: bool = false
+    location: Point = Point {}
+    showing: bool = false
+    reason: str = ""
+    quitting: bool = false
+    tray: bool = false
+    retries: i32 = 0
+    tooltip: str = ""
+    handles: [i32; 5] = [0,0,0,0,0]
+    serial: i32 = 0
+    tab: i32 = 0
+    category: i32 = 0
+    first: u64 = 0
+    results: Vec<u64>
+    paint: i32 = 1
+    remembered: [i64; 7] = [2,6,2,6,16,1,1]
+    backdrop: i32 = 0
+    zoom: i32 = 0
+    notice: str = ""
+    error: bool = false
+}
+
+priv fn startup() -> Session needs { System } {
+    let a = Session {lib:aim.initial(),disk:Storage {},screens:Vec.new<Screen>(),pixels:Vec.new<u8>(),results:Vec.new<u64>()}
+    let path: [u8; 16384] = [0;16384]
+    let length = System.folder(mut path)
+    a.disk.folder = utf(path,length)
+    a.disk.temporary = System.prepare()==0
+    let bytes = std.bytes.Bytes.zeroed(1048576)
+    let data = bytes.slice_mut(0,1048576)
+    let n = System.read(0,mut data)
+    if n == -1 {
+        let back = System.read(1,mut data)
+        if back == -1 {
+            a.disk.dirty = true
+            return a
+        }
+        if aim.parse(utf(data,back)) is .Some(previous) {
+            a.lib = previous.clone()
+            a.notice = tr(a.lib.ru,"Settings missing. Loaded backup.","Настройки не найдены. Загружена резервная копия.")
+            a.disk.dirty=true
+            return a
+        }
+        a.disk.temporary=true
+        a.notice=tr(a.lib.ru,"Backup unreadable. Settings left intact.","Копию прочитать не удалось. Файлы сохранены.")
+        return a
+    }
+    let text = utf(data,n)
+    if n == -2 || aim.newer(text) {
+        a.disk.temporary=true
+        a.notice=tr(a.lib.ru,"Unknown or unreadable settings. File left intact.","Неизвестный формат настроек. Файл сохранён без изменений.")
+    } else if aim.parse(text) is .Some(settings) {
+        a.lib=settings.clone()
+    } else {
+        a.disk.preserve=true
+        let back = System.read(1,mut data)
+        if aim.parse(utf(data,back)) is .Some(previous) {
+            a.lib=previous.clone()
+            a.notice=tr(a.lib.ru,"Damaged settings. Recovered from backup.","Настройки восстановлены из резервной копии.")
+        } else {
+            a.notice=tr(a.lib.ru,"Damaged settings. Using defaults.","Файл повреждён. Загружены стандартные настройки.")
+        }
+        a.disk.dirty=true
+    }
+    a
+}
+
+priv fn persist(mut a: Session) -> bool needs { Win, System } {
+    let _ = Win.kill(Win.window(0),1)
+    if !a.disk.dirty || a.disk.temporary { return true }
+    let ok = System.write(aim.serialize(a.lib),flag(a.disk.preserve)) != 0
+    a.disk.error = !ok
+    a.disk.dirty = !ok
+    if ok { a.disk.preserve=false }
+    ok
+}
+
+priv fn dirty(mut a: Session) needs { Win } {
+    a.disk.dirty=true
+    if !a.disk.temporary { let _ = Win.timer(Win.window(0),1,350,0) }
+}
+
+priv fn choose(mut a: Session) {
+    let key = a.lib.profiles[a.lib.profile].display
+    a.screen=0
+    a.fallback=key!="primary"
+    for i in 0..a.screens.len() {
+        if a.screens[i].primary { a.screen=i }
+        if a.screens[i].key==key {
+            a.screen=i
+            a.fallback=false
+            return
+        }
+    }
+}
+
+priv fn rescan(mut a: Session) needs { System } {
+    a.screens=Vec.new<Screen>()
+    let n=System.screens().to_u64()
+    for i in 0..n {
+        let area=Rect {}
+        let dpi:i32=96
+        let primary:i32=0
+        let buf:[u8;512]=[0;512]
+        let len=System.screen(i.to_i32(),mut area,mut dpi,mut primary,mut buf)
+        if len<=0 { continue }
+        let key=utf(buf,len)
+        let mark=if primary==1 { tr(a.lib.ru,"   ·   Primary","   ·   Основной") } else { "" }
+        let orientation=if area.bottom-area.top>area.right-area.left { tr(a.lib.ru,"   ·   Portrait","   ·   Вертикальный") } else { "" }
+        let caption=tr(a.lib.ru,"Display ${i+1}   ·   ${area.right-area.left} × ${area.bottom-area.top}   ·   ${dpi*100/96}%$orientation$mark","Экран ${i+1}   ·   ${area.right-area.left} × ${area.bottom-area.top}   ·   ${dpi*100/96}%$orientation$mark")
+        a.screens.push(Screen {key,caption,area,dpi,primary:primary==1})
+    }
+    choose(mut a)
+}
+
+priv fn detach(mut a: Session) needs { System } {
+    let _ = System.watch(0,0)
+    a.bound=false
+    a.target=0
+    a.pid=0
+    a.thread=0
+}
+
+priv fn bind_foreground(mut a: Session) needs { System } {
+    let h=System.foreground()
+    let pid:u32=0
+    let tid=System.owner(h,mut pid)
+    if h==0 || tid==0 || pid==System.me() || System.minimized(h)!=0 || System.visible(h)==0 || System.target(h)==0 {
+        a.notice=tr(a.lib.ru,"Focus a normal window first.","Сначала выберите обычное окно.")
+        return
+    }
+    if a.bound && a.target==h {
+        detach(mut a)
+        return
+    }
+    if System.watch(h,pid)==0 {
+        detach(mut a)
+        a.notice=tr(a.lib.ru,"Can't track that window. Using display.","Окно недоступно. Используется центр экрана.")
+        return
+    }
+    a.target=h
+    a.pointer=false
+    a.pid=pid
+    a.thread=tid
+    a.bound=true
+}
+
+priv fn area(mut a: Session) -> Option<Rect> needs { System } {
+    if !a.bound {
+        if a.screens.len()==0 { return .None }
+        return .Some(a.screens[a.screen].area)
+    }
+    let h=a.target
+    let pid:u32=0
+    if h==0 || System.lost()!=0 || System.owner(h,mut pid)!=a.thread || pid!=a.pid {
+        let _ = System.watch(0,0)
+        a.target=0
+        return .None
+    }
+    let r=Rect {}
+    if System.minimized(h)!=0 || System.visible(h)==0 || System.client(h,mut r)==0 { return .None }
+    let p=Point {x:r.left,y:r.top}
+    let q=Point {x:r.right,y:r.bottom}
+    if System.map(h,mut p)==0 || System.map(h,mut q)==0 { return .None }
+    if p.x>q.x { let t=p.x
+        p.x=q.x
+        q.x=t }
+    .Some(Rect {left:p.x,top:p.y,right:q.x,bottom:q.y})
+}
+
+priv fn locate(a: Session, r: Rect, d: i64) -> Option<Point> {
+    let p=a.lib.profiles[a.lib.profile]
+    let x=aim.place(r.left.to_i64(),r.right.to_i64(),d,p.dx)?
+    let y=aim.place(r.top.to_i64(),r.bottom.to_i64(),d,p.dy)?
+    let cx=x.origin+d/2
+    let cy=y.origin+d/2
+    for m in a.screens {
+        let b=m.area
+        if cx>=b.left.to_i64() && cx<b.right.to_i64() && cy>=b.top.to_i64() && cy<b.bottom.to_i64() {
+            return .Some(Point {x:x.origin.to_i32(),y:y.origin.to_i32()})
+        }
+    }
+    .None
+}
+
+priv fn prepare_tile(mut a:Session) needs { Win, UI } {
+    let p=a.lib.styles[a.lib.selected]
+    let changed=p.asset!=a.asset || p.side!=a.requested || p.alpha!=a.alpha
+    if changed {
+        let _=Win.kill(Win.window(0),3)
+        a.delay=0
+        a.ticking=false
+        a.frame=0
+        a.asset=p.asset
+        a.requested=p.side
+        a.alpha=p.alpha
+        a.advance=false
+        a.published=false
+        a.rendered=.None
+    }
+    if p.asset>0 {
+        if !changed && !a.advance { return }
+        a.advance=false
+        let data=std.bytes.Bytes.zeroed(65536)
+        let buf=data.slice_mut(0,65536)
+        let ms:i32=0
+        let d=UI.frame(p.asset.to_i32(),a.frame,p.side.to_i32(),p.alpha.to_i32(),mut buf,mut ms)
+        a.side=d.to_i64()
+        a.delay=ms
+        let count=(d*d*4).to_u64()
+        a.pixels=Vec.with_capacity<u8>(count)
+        for i in 0..count { a.pixels.push(buf[i]) }
+        a.published=false
+        return
+    }
+    if changed {
+        let empty:[u8;1]=[0]
+        let ms:i32=0
+        let _=UI.frame(0,0,0,0,mut empty,mut ms)
+    }
+    let style=aim.current(a.lib)
+    a.side=aim.size(style)
+    if a.rendered!=.Some(style) {
+        a.pixels=aim.raster(style)
+        a.rendered=.Some(style)
+        a.published=false
+    }
+}
+
+priv fn at_pointer(a:Session,c:Point,d:i64) -> Option<Point> {
+    for m in a.screens {
+        let r=m.area
+        if c.x<r.left || c.x>=r.right || c.y<r.top || c.y>=r.bottom { continue }
+        let dx=aim.grab_offset(r.left.to_i64(),r.right.to_i64(),d,c.x.to_i64())?
+        let dy=aim.grab_offset(r.top.to_i64(),r.bottom.to_i64(),d,c.y.to_i64())?
+        let x=aim.place(r.left.to_i64(),r.right.to_i64(),d,dx)?
+        let y=aim.place(r.top.to_i64(),r.bottom.to_i64(),d,dy)?
+        return .Some(Point {x:x.origin.to_i32(),y:y.origin.to_i32()})
+    }
+    .None
+}
+
+// The only routine that changes the marker's visibility or applies a new surface.
+priv fn reconcile(mut a: Session) needs { Win, System, UI } {
+    prepare_tile(mut a)
+    let d=a.side
+    let w=Win.window(1)
+    let pos:Option<Point> = .None
+    let cursor=Point {}
+    let active=a.lib.enabled && !a.quitting
+    let state=Win.mouse(flag(active && a.pointer),if active { a.lib.hold } else { 0 },mut cursor)
+    if a.pointer { pos=at_pointer(a,cursor,d) }
+    else if area(mut a) is .Some(r) { pos=locate(a,r,d) }
+    let allowed=a.lib.enabled && state==0
+    let focused = !a.bound || (a.target!=0 && System.foreground()==a.target)
+    let ready=w!=0 && d>0
+    if pos is .Some(pt) {
+        if !a.published && !a.quitting {
+            ready=ready && Win.publish(a.pixels,d.to_i32(),pt.x,pt.y)!=0
+            a.published=ready
+            if ready { a.location=pt }
+        }
+        if aim.visible(ready,a.quitting,allowed,a.bound,true,true,focused,false) {
+            if !a.showing || pt.x!=a.location.x || pt.y!=a.location.y {
+                ready=Win.position(w,-1,pt.x,pt.y,0,0,81)!=0
+                if ready {
+                    a.showing=true
+                    a.location=pt
+                }
+            }
+        }
+    }
+    if !aim.visible(ready,a.quitting,allowed,a.bound,pos is .Some(_),true,focused,pos is .None) && a.showing {
+        let _ = Win.show(w,0)
+        a.showing=false
+    }
+    if !ready { a.published=false }
+    for i in 0..3 {
+        let x=a.location.x.to_i64()+a.lib.offsets[2*i]
+        let y=a.location.y.to_i64()+a.lib.offsets[2*i+1]
+        let on=a.showing && i.to_i32()<a.lib.copies
+        if Win.duplicate(i.to_i32(),flag(on),x.to_i32(),y.to_i32())==0 { a.notice=tr(a.lib.ru,"Could not draw a copy.","Не удалось отобразить копию.") }
+    }
+    if a.delay>0 && a.showing && !a.ticking {
+        a.ticking=Win.timer(Win.window(0),3,a.delay.to_u32(),0)!=0
+    } else if a.ticking && !a.showing {
+        let _=Win.kill(Win.window(0),3)
+        a.ticking=false
+    }
+    if a.unlocked && (!a.showing || a.bound || a.tab!=2 || a.quitting || System.minimized(Win.window(2))!=0 || System.visible(Win.window(2))==0) {
+        a.unlocked=false
+    }
+    if a.unlocked {
+        let half=(d/2).to_i32()
+        if Win.grip(1,a.location.x+half,a.location.y+half,a.screens[a.screen].dpi)==0 {
+            a.unlocked=false
+            a.notice=tr(a.lib.ru,"Can't open the drag handle. Use the arrow keys.","Рамка недоступна. Используйте стрелки.")
+        }
+    }
+    if !a.unlocked { let _=Win.grip(0,0,0,0) }
+    a.error = !ready
+    a.reason=if !a.lib.enabled { tr(a.lib.ru,"Hidden","Скрыт") }
+        else if d==0 { tr(a.lib.ru,"Image missing","Нет файла") }
+        else if !ready { tr(a.lib.ru,"Draw failed","Ошибка вывода") }
+        else if a.bound && a.target==0 { tr(a.lib.ru,"Target closed","Окно закрыто") }
+        else if pos is .None { tr(a.lib.ru,"No target","Нет цели") }
+        else if !focused { tr(a.lib.ru,"Waiting","Ожидание") }
+        else if state<0 { tr(a.lib.ru,"Mouse error","Ошибка мыши") }
+        else if state>0 { "ADS" }
+        else if a.pointer { tr(a.lib.ru,"Cursor","Курсор") }
+        else if a.unlocked { tr(a.lib.ru,"Unlocked","Перемещение") }
+        else if a.bound { tr(a.lib.ru,"Following","Привязан") }
+        else if a.fallback { tr(a.lib.ru,"Fallback","Другой экран") }
+        else { tr(a.lib.ru,"Visible","Виден") }
+}
